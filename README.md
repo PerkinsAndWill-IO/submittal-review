@@ -77,16 +77,20 @@ all derived from your commit messages — so commits **must** follow
 
 If no release-worthy commits are present, the workflow runs but publishes nothing.
 
-### Required repository secrets
+### Required secrets (gated Environment)
 
-Set these under **Settings → Secrets and variables → Actions**:
+The signing cert is the crown jewel here, so it is **not** stored as a plain repo secret.
+Create a GitHub **Environment** named `release` (**Settings → Environments → New environment**),
+add **required reviewers**, then add these as *Environment* secrets:
 
 | Secret | What it is |
 |---|---|
 | `WIN_CSC_BASE64` | Your code-signing certificate (`.pfx`) **base64-encoded**. electron-builder reads it via `CSC_LINK`. |
 | `WIN_CSC_KEY_PASSWORD` | The password for the `.pfx`. Read via `CSC_KEY_PASSWORD`. |
 
-`GITHUB_TOKEN` is provided automatically — no setup needed.
+The workflow references `environment: release` and is guarded with `if: github.ref ==
+'refs/heads/master'`, so a `workflow_dispatch` run launched from a feature branch can neither
+reach the secrets nor run without an approver. `GITHUB_TOKEN` is provided automatically.
 
 To produce the base64 string from your `.pfx`:
 

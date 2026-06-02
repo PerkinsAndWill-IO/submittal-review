@@ -22,15 +22,23 @@ jobs:
   release:
     name: Build, sign & release (Windows)
     runs-on: windows-latest
+    # Hard guard: even though workflow_dispatch can be launched against any ref,
+    # the signing job only runs on master. Combined with the gated Environment
+    # below, a feature branch cannot reach the code-signing secrets.
+    if: github.ref == 'refs/heads/master'
+    # The signing secrets (WIN_CSC_BASE64 / WIN_CSC_KEY_PASSWORD) live in this
+    # GitHub Environment, NOT as plain repo secrets. Add required reviewers to the
+    # `release` environment so a manual/forked run can't silently exfiltrate the cert.
+    environment: release
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@eef61447b9ff4aafe5dcd4e0bbf5d482be7e7871 # v4.2.1
         with:
           fetch-depth: 0          # semantic-release needs full history + tags
           persist-credentials: false # semantic-release authenticates with GITHUB_TOKEN
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 20
           cache: npm
@@ -41,8 +49,9 @@ jobs:
       - name: Release (build, sign, publish)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Code-signing credentials (read by electron-builder).
-          # WIN_CSC_BASE64 = base64 of your .pfx. CSC_LINK accepts the base64 string directly.
+          # Code-signing credentials (read by electron-builder), sourced from the
+          # gated `release` Environment. WIN_CSC_BASE64 = base64 of your .pfx;
+          # CSC_LINK accepts the base64 string directly.
           CSC_LINK: ${{ secrets.WIN_CSC_BASE64 }}
           CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
         run: npx semantic-release
