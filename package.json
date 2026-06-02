@@ -40,6 +40,7 @@
           ]
         }
       ],
+      "publisherName": "PW-DigitalPractice-Code-Signing-v2",
       "artifactName": "AI-Submittal-Review-Setup-${version}.${ext}"
     },
     "nsis": {
