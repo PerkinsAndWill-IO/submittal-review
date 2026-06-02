@@ -40,8 +40,10 @@
           ]
         }
       ],
-      "publisherName": "PW-DigitalPractice-Code-Signing-v2",
-      "artifactName": "AI-Submittal-Review-Setup-${version}.${ext}"
+      "artifactName": "AI-Submittal-Review-Setup-${version}.${ext}",
+      "signtoolOptions": {
+        "publisherName": "PW-DigitalPractice-Code-Signing-v2"
+      }
     },
     "nsis": {
       "oneClick": false,

@@ -46,6 +46,43 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # Fail fast with a clear message if the signing secret is unusable, instead
+      # of crashing deep inside signtool after a full (slow) build. Distinguishes
+      # missing secret / bad base64 / wrong password — the three real causes.
+      - name: Validate signing certificate
+        shell: pwsh
+        env:
+          WIN_CSC_BASE64: ${{ secrets.WIN_CSC_BASE64 }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:WIN_CSC_BASE64)) {
+            Write-Error "WIN_CSC_BASE64 is empty/missing in the 'release' environment. Add it as an Environment secret."
+            exit 1
+          }
+          try {
+            $bytes = [Convert]::FromBase64String($env:WIN_CSC_BASE64.Trim())
+          } catch {
+            Write-Error "WIN_CSC_BASE64 is not valid base64 (likely line-wrapped or has stray whitespace). Re-encode with: [Convert]::ToBase64String([IO.File]::ReadAllBytes('cert.pfx'))"
+            exit 1
+          }
+          $pfx = Join-Path $env:RUNNER_TEMP 'signing-cert.pfx'
+          [IO.File]::WriteAllBytes($pfx, $bytes)
+          try {
+            $sec  = ConvertTo-SecureString $env:WIN_CSC_KEY_PASSWORD -AsPlainText -Force
+            $cert = Get-PfxCertificate -FilePath $pfx -Password $sec -ErrorAction Stop
+            Write-Host "Certificate OK -> Subject: $($cert.Subject)"
+            Write-Host "Has private key: $($cert.HasPrivateKey)  |  Expires: $($cert.NotAfter)"
+            if (-not $cert.HasPrivateKey) {
+              Write-Error "Certificate has NO private key — it cannot sign. This is likely a token/HSM-bound cert exported without its key; plain-.pfx signing in CI will not work."
+              exit 1
+            }
+          } catch {
+            Write-Error "Could not open the .pfx with WIN_CSC_KEY_PASSWORD: $($_.Exception.Message). Either the password is wrong or the cert bytes are corrupt."
+            exit 1
+          } finally {
+            Remove-Item $pfx -ErrorAction SilentlyContinue
+          }
+
       - name: Release (build, sign, publish)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -188,7 +188,7 @@
     <label>Provider</label>
     <select id="provider">
       <option value="anthropic">Anthropic API (Claude — reads the PDF directly)</option>
-      <option value="ollama">Local · Ollama (e.g. Gemma)</option>
+      <option value="ollama">Local · Ollama (e.g. Qwen, Llama, Gemma)</option>
       <option value="openai">Local · OpenAI-compatible (LM Studio, llama.cpp…)</option>
     </select>
 
@@ -217,21 +217,26 @@
       <div class="warnbox" id="localPdfNote">Local models can't read a PDF directly, so the app extracts the submittal's <b>text</b> and sends that. Scanned/image-only submittals will need OCR first.</div>
       <div class="row">
         <div><label>Server URL</label><input type="text" id="localUrl" placeholder="http://localhost:11434"></div>
-        <div><label>Model name</label><input type="text" id="localModel" placeholder="google/gemma-4-e4b"></div>
+        <div><label>Model name</label><input type="text" id="localModel" list="localModelList" autocomplete="off" placeholder="e.g. qwen2.5:7b, llama3.1, gemma3:4b"><datalist id="localModelList"></datalist></div>
       </div>
+      <div style="margin-top:8px;display:flex;gap:10px;align-items:center">
+        <button class="btn ghost sm" id="detectModels" type="button">↻ Detect installed models</button>
+        <span class="muted" id="detectStatus"></span>
+      </div>
+      <div id="modelChips" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px"></div>
       <div class="row" style="margin-top:14px">
         <div><label>Context window (num_ctx — Ollama only)</label><input type="text" id="numCtx" value="32768"></div>
         <div id="openaiKeyWrap" class="hidden"><label>API key (if your server requires one)</label><input type="password" id="apiKeyLocal" placeholder="optional"></div>
       </div>
       <details style="margin-top:6px"><summary>Setup &amp; CORS help</summary>
         <div class="muted" style="margin-top:8px;line-height:1.7">
-        <b>Ollama:</b> install from ollama.com, then <code>ollama pull gemma3:4b</code> and <code>ollama serve</code>.<br>
+        <b>Ollama:</b> install from ollama.com, then pull any model — e.g. <code>ollama pull qwen2.5:7b</code> (or <code>llama3.1</code>, <code>gemma3:4b</code>) and <code>ollama serve</code>. Set <b>Model name</b> to that tag, or click <b>Detect installed models</b>.<br>
         Because this page's address differs from Ollama's, allow it once by setting an env var and restarting Ollama:<br>
         <code>setx OLLAMA_ORIGINS "*"</code> (Windows) — then quit Ollama from the tray and relaunch.<br>
         <b>LM Studio:</b> easiest via its CLI (<code>lms</code>):<br>
         <code>lms server start --cors</code> &nbsp;— starts the server on port 1234 and allows this page.<br>
-        <code>lms load google/gemma-4-e4b -c 32768</code> &nbsp;— <b>important:</b> a spec section runs ~15–20k tokens, so load the model with a large context (<code>-c</code>). The default 4096 is too small and reviews will fail with a context-length error.<br>
-        Then set Model name to the identifier shown by <code>lms ps</code> (e.g. <code>google/gemma-4-e4b</code>). These settings reset when LM Studio restarts — re-run the two commands, or set context length + CORS in the app's GUI server settings to make them stick.
+        <code>lms load &lt;your-model&gt; -c 32768</code> &nbsp;— <b>important:</b> a spec section runs ~15–20k tokens, so load the model with a large context (<code>-c</code>). The default 4096 is too small and reviews will fail with a context-length error.<br>
+        Then set Model name to the identifier shown by <code>lms ps</code> (or click <b>Detect installed models</b>). These settings reset when LM Studio restarts — re-run the two commands, or set context length + CORS in the app's GUI server settings to make them stick.
         </div>
       </details>
     </div>
@@ -293,7 +298,7 @@ const cfg={
   set provider(v){localStorage.setItem('sr_provider',v)},
   get localUrl(){return localStorage.getItem('sr_localurl')|| (this.provider==='ollama'?'http://localhost:11434':'http://localhost:1234')},
   set localUrl(v){localStorage.setItem('sr_localurl',v)},
-  get localModel(){return localStorage.getItem('sr_localmodel')||'google/gemma-4-e4b'},
+  get localModel(){return localStorage.getItem('sr_localmodel')||''},
   set localModel(v){localStorage.setItem('sr_localmodel',v)},
   get numCtx(){return parseInt(localStorage.getItem('sr_numctx')||'32768',10)},
   set numCtx(v){localStorage.setItem('sr_numctx',String(v))},
@@ -422,6 +427,7 @@ async function callAnthropic(contentBlocks,maxTokens){
 
 /* ---------- Ollama (native /api/chat) ---------- */
 async function callOllama(promptText,maxTokens){
+  if(!cfg.localModel) throw new Error('No model name set — open Settings, enter your model (or click “Detect installed models”).');
   const base=cfg.localUrl.replace(/\/+$/,'');
   const body={model:cfg.localModel,stream:false,format:'json',
     messages:[{role:'user',content:promptText}],
@@ -453,6 +459,7 @@ const REVIEW_SCHEMA={
 
 /* ---------- OpenAI-compatible (LM Studio, llama.cpp, etc.) ---------- */
 async function callOpenAI(promptText,maxTokens){
+  if(!cfg.localModel) throw new Error('No model name set — open Settings, enter your model (or click “Detect installed models”).');
   const base=cfg.localUrl.replace(/\/+$/,'');
   const url=base+(/\/v1$/.test(base)?'':'/v1')+'/chat/completions';
   const headers={'content-type':'application/json','authorization':'Bearer '+(cfg.key||'local')};
@@ -890,6 +897,40 @@ $('provider').onchange=()=>{ // adjust default URL when switching to a fresh loc
   if(p!=='anthropic' && !localStorage.getItem('sr_localurl')) $('localUrl').value=(p==='openai'?'http://localhost:1234':'http://localhost:11434');
   applyProviderUI();
 };
+$('detectModels').onclick=async()=>{
+  const p=$('provider').value;
+  const base=($('localUrl').value.trim()||$('localUrl').placeholder).replace(/\/+$/,'');
+  const st=$('detectStatus');
+  st.innerHTML='<span class="spinner"></span> Querying '+esc(base)+'…';
+  try{
+    let names=[];
+    if(p==='ollama'){
+      const r=await fetch(base+'/api/tags');
+      if(!r.ok) throw new Error('HTTP '+r.status);
+      names=((await r.json()).models||[]).map(m=>m.name||m.model).filter(Boolean);
+    }else{ // openai-compatible
+      const r=await fetch(base+(/\/v1$/.test(base)?'':'/v1')+'/models',{headers:{'authorization':'Bearer '+($('apiKeyLocal').value.trim()||'local')}});
+      if(!r.ok) throw new Error('HTTP '+r.status);
+      names=((await r.json()).data||[]).map(m=>m.id).filter(Boolean);
+    }
+    const dl=$('localModelList');
+    dl.innerHTML=names.map(n=>'<option value="'+esc(n)+'">').join('');
+    // Render clickable chips — datalist filters by typed text, so chips are the reliable picker
+    const chips=$('modelChips');
+    chips.innerHTML='';
+    names.forEach(n=>{
+      const b=document.createElement('button');
+      b.type='button';b.className='btn ghost sm';b.textContent=n;
+      b.style.fontWeight=(n===$('localModel').value.trim())?'700':'400';
+      b.onclick=()=>{ $('localModel').value=n; cfg.localModel=n; chips.querySelectorAll('button').forEach(x=>x.style.fontWeight='400'); b.style.fontWeight='700'; st.innerHTML='<span style="color:var(--ok)">Using '+esc(n)+' ✓ (saved)</span>'; };
+      chips.appendChild(b);
+    });
+    if(!names.length){st.innerHTML='<span style="color:var(--bad)">No models found — pull/load one on the server first.</span>';return;}
+    st.innerHTML='<span style="color:var(--ok)">Found '+names.length+' — click one below, then Save.</span>';
+  }catch(e){
+    st.innerHTML='<span style="color:var(--bad)">Couldn’t list models: '+esc(e.message)+' — is the server running and CORS allowed?</span>';
+  }
+};
 $('saveSettings').onclick=()=>{
   cfg.provider=$('provider').value;
   cfg.key=$('apiKey').value.trim();
@@ -897,7 +938,7 @@ $('saveSettings').onclick=()=>{
   cfg.pdfLimit=parseFloat($('pdfLimit').value)||20;
   cfg.prompt=$('promptTpl').value;
   cfg.localUrl=$('localUrl').value.trim()||$('localUrl').placeholder;
-  cfg.localModel=$('localModel').value.trim()||'gemma3:4b';
+  cfg.localModel=$('localModel').value.trim();
   cfg.numCtx=parseInt($('numCtx').value,10)||32768;
   if($('apiKeyLocal').value.trim()) cfg.key=$('apiKeyLocal').value.trim(); // reuse key store for local bearer if provided
   $('settingsStatus').textContent='Saved.';toast('Settings saved','ok');
@@ -914,7 +955,8 @@ $('testKey').onclick=async()=>{
       else{const j=await r.json().catch(()=>({}));$('settingsStatus').innerHTML='<span style="color:var(--bad)">'+r.status+': '+esc(j.error?.message||'failed')+'</span>';}
     }else{
       const base=($('localUrl').value.trim()||$('localUrl').placeholder).replace(/\/+$/,'');
-      const model=$('localModel').value.trim()||'gemma3:4b';
+      const model=$('localModel').value.trim();
+      if(!model){$('settingsStatus').innerHTML='<span style="color:var(--bad)">Enter a Model name first (or click “Detect installed models”).</span>';return;}
       let url,opts;
       if(p==='ollama'){url=base+'/api/chat';opts={method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({model,stream:false,messages:[{role:'user',content:'reply with the single word ok'}],options:{num_predict:10}})};}
       else{url=base+(/\/v1$/.test(base)?'':'/v1')+'/chat/completions';opts={method:'POST',headers:{'content-type':'application/json','authorization':'Bearer '+($('apiKeyLocal').value.trim()||'local')},body:JSON.stringify({model,max_tokens:10,messages:[{role:'user',content:'reply with the single word ok'}]})};}
@@ -924,6 +966,7 @@ $('testKey').onclick=async()=>{
     }
   }catch(e){$('settingsStatus').innerHTML='<span style="color:var(--bad)">'+esc(e.message)+' — is the server running and CORS allowed?</span>';}
 };
+$('localModel').onchange=()=>{ cfg.localModel=$('localModel').value.trim(); }; // persist typed model immediately so the review can't fall back to an old value
 $('wipeData').onclick=async()=>{if(!confirm('Erase ALL specs and reviews from this browser? This cannot be undone.'))return;indexedDB.deleteDatabase('submittal_review');setTimeout(()=>location.reload(),300);};
 
 /* init */
