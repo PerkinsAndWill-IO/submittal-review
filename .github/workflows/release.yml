@@ -1,0 +1,48 @@
+name: Release
+
+# Semantic-release decides whether a release is needed (based on Conventional
+# Commits since the last tag), bumps the version, builds + code-signs the Windows
+# installer, and publishes a GitHub Release with the signed .exe attached.
+on:
+  push:
+    branches: [master]
+  workflow_dispatch: {} # allow manual runs from the Actions tab
+
+permissions:
+  contents: write       # create releases, push the version/changelog commit + tag
+  issues: write         # semantic-release comments on released issues
+  pull-requests: write  # ...and on released PRs
+
+# Never run two releases at once.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build, sign & release (Windows)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0          # semantic-release needs full history + tags
+          persist-credentials: false # semantic-release authenticates with GITHUB_TOKEN
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Release (build, sign, publish)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Code-signing credentials (read by electron-builder).
+          # WIN_CSC_BASE64 = base64 of your .pfx. CSC_LINK accepts the base64 string directly.
+          CSC_LINK: ${{ secrets.WIN_CSC_BASE64 }}
+          CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: npx semantic-release

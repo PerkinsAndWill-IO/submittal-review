@@ -57,7 +57,53 @@ To produce the NSIS installer, build on a machine where the uninstaller can exec
 - build on a non-Enterprise machine / CI runner; or
 - code-sign the app (a trusted cert makes Defender/SmartScreen stop flagging it).
 
+## Automated releases (CI)
+
+`.github/workflows/release.yml` builds and **code-signs** the Windows installer on a clean
+`windows-latest` runner (which also sidesteps the local `spawn EPERM` issue above), then
+publishes a **GitHub Release** with the signed `.exe` attached.
+
+**Versioning is automatic via [semantic-release](https://semantic-release.gitbook.io/).** Every
+push to `master` is analyzed: the next version, the changelog, the git tag, and the release are
+all derived from your commit messages — so commits **must** follow
+[Conventional Commits](https://www.conventionalcommits.org/):
+
+| Commit prefix | Effect | Example |
+|---|---|---|
+| `fix:` | patch release (1.0.0 → 1.0.1) | `fix: handle empty spec PDF` |
+| `feat:` | minor release (1.0.0 → 1.1.0) | `feat: add Ollama backend` |
+| `feat!:` / `BREAKING CHANGE:` footer | major release (1.0.0 → 2.0.0) | `feat!: drop Windows 10 support` |
+| `chore:`, `docs:`, `refactor:`, etc. | no release | `docs: update README` |
+
+If no release-worthy commits are present, the workflow runs but publishes nothing.
+
+### Required repository secrets
+
+Set these under **Settings → Secrets and variables → Actions**:
+
+| Secret | What it is |
+|---|---|
+| `WIN_CSC_BASE64` | Your code-signing certificate (`.pfx`) **base64-encoded**. electron-builder reads it via `CSC_LINK`. |
+| `WIN_CSC_KEY_PASSWORD` | The password for the `.pfx`. Read via `CSC_KEY_PASSWORD`. |
+
+`GITHUB_TOKEN` is provided automatically — no setup needed.
+
+To produce the base64 string from your `.pfx`:
+
+```powershell
+# Windows / PowerShell
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("certificate.pfx")) | Set-Clipboard
+```
+```bash
+# macOS / Linux
+base64 -w0 certificate.pfx   # paste the output as the WIN_CSC_BASE64 secret
+```
+
+> Triggering: pushes to `master` (and a manual **Run workflow** button via `workflow_dispatch`).
+> The signing secrets are not exposed to PRs from forks, so signed builds only run on `master`.
+
 ## Notes
 - No custom app icon is set, so the default Electron icon is used. Drop an `icon.ico` in
-  `build/` and rebuild to brand it.
+  `build/` and rebuild to brand it. Note `build/` is git-ignored, so to ship a custom icon via
+  CI you must commit it (e.g. `git add -f build/icon.ico`) or remove `build/` from `.gitignore`.
 - PDF.js (v3.11.174) is vendored under `renderer/vendor/` — no CDN, fully offline.
