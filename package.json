@@ -1,0 +1,49 @@
+{
+  "name": "ai-submittal-review",
+  "productName": "AI Submittal Review",
+  "version": "1.0.0",
+  "description": "Offline AI submittal review against project specifications, powered by a local model (LM Studio / Ollama).",
+  "author": "AI Submittal Review",
+  "license": "MIT",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis"
+  },
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.aisubmittalreview.app",
+    "productName": "AI Submittal Review",
+    "copyright": "AI Submittal Review",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "renderer/**/*"
+    ],
+    "compression": "maximum",
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ],
+      "artifactName": "AI-Submittal-Review-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "AI Submittal Review",
+      "uninstallDisplayName": "AI Submittal Review"
+    }
+  }
+}
