@@ -83,12 +83,30 @@ jobs:
             Remove-Item $pfx -ErrorAction SilentlyContinue
           }
 
+      # Decode the base64 secret back into a real .pfx file and point CSC_LINK at
+      # the file path. Passing the base64 string to CSC_LINK directly fails in the
+      # bundled winCodeSign signtool when the cert chain is large ("SignTool Error:
+      # An error occurred while attempting to load the signing certificate" /
+      # "asn1: structure error: length too large"). A file path signs cleanly —
+      # this mirrors a verified local `npm run dist` against the .pfx on disk.
+      - name: Decode signing certificate
+        shell: pwsh
+        env:
+          WIN_CSC_BASE64: ${{ secrets.WIN_CSC_BASE64 }}
+        run: |
+          $bytes = [Convert]::FromBase64String($env:WIN_CSC_BASE64)
+          [IO.File]::WriteAllBytes("$env:RUNNER_TEMP\cert.pfx", $bytes)
+
       - name: Release (build, sign, publish)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Code-signing credentials (read by electron-builder), sourced from the
-          # gated `release` Environment. WIN_CSC_BASE64 = base64 of your .pfx;
-          # CSC_LINK accepts the base64 string directly.
-          CSC_LINK: ${{ secrets.WIN_CSC_BASE64 }}
+          # Code-signing credentials (read by electron-builder). CSC_LINK is the
+          # path to the .pfx decoded above; CSC_KEY_PASSWORD is its password.
+          CSC_LINK: ${{ runner.temp }}\cert.pfx
           CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
         run: npx semantic-release
+
+      - name: Clean up signing certificate
+        if: always()
+        shell: pwsh
+        run: Remove-Item "$env:RUNNER_TEMP\cert.pfx" -Force -ErrorAction SilentlyContinue

@@ -85,7 +85,7 @@ add **required reviewers**, then add these as *Environment* secrets:
 
 | Secret | What it is |
 |---|---|
-| `WIN_CSC_BASE64` | Your code-signing certificate (`.pfx`) **base64-encoded**. electron-builder reads it via `CSC_LINK`. |
+| `WIN_CSC_BASE64` | Your code-signing certificate (`.pfx`) **base64-encoded**. The workflow decodes it back to a `.pfx` file on the runner and points `CSC_LINK` at that file. |
 | `WIN_CSC_KEY_PASSWORD` | The password for the `.pfx`. Read via `CSC_KEY_PASSWORD`. |
 
 The workflow references `environment: release` and is guarded with `if: github.ref ==
