@@ -59,10 +59,15 @@ jobs:
             Write-Error "WIN_CSC_BASE64 is empty/missing in the 'release' environment. Add it as an Environment secret."
             exit 1
           }
+          # Strip ALL whitespace (spaces, tabs, CR/LF). Standard base64 decoders
+          # ignore whitespace, but .NET's FromBase64String is strict — a line-
+          # wrapped secret (e.g. from `base64` without -w0, or a PEM-style paste)
+          # would otherwise fail here even though the bytes are valid.
+          $clean = $env:WIN_CSC_BASE64 -replace '\s', ''
           try {
-            $bytes = [Convert]::FromBase64String($env:WIN_CSC_BASE64.Trim())
+            $bytes = [Convert]::FromBase64String($clean)
           } catch {
-            Write-Error "WIN_CSC_BASE64 is not valid base64 (likely line-wrapped or has stray whitespace). Re-encode with: [Convert]::ToBase64String([IO.File]::ReadAllBytes('cert.pfx'))"
+            Write-Error "WIN_CSC_BASE64 is not valid base64 even after stripping whitespace (likely a certutil-style header/footer or truncated paste). Re-encode with: [Convert]::ToBase64String([IO.File]::ReadAllBytes('cert.pfx'))"
             exit 1
           }
           $pfx = Join-Path $env:RUNNER_TEMP 'signing-cert.pfx'
@@ -94,7 +99,8 @@ jobs:
         env:
           WIN_CSC_BASE64: ${{ secrets.WIN_CSC_BASE64 }}
         run: |
-          $bytes = [Convert]::FromBase64String($env:WIN_CSC_BASE64)
+          $clean = $env:WIN_CSC_BASE64 -replace '\s', ''
+          $bytes = [Convert]::FromBase64String($clean)
           [IO.File]::WriteAllBytes("$env:RUNNER_TEMP\cert.pfx", $bytes)
 
       - name: Release (build, sign, publish)
