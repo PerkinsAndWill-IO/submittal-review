@@ -92,6 +92,29 @@
   a.link{color:var(--accent);cursor:pointer;text-decoration:none}
   a.link:hover{text-decoration:underline}
   .warnbox{background:rgba(210,153,34,.1);border:1px solid var(--warn);color:#e8c97a;padding:10px 13px;border-radius:8px;font-size:12.5px;margin-bottom:14px}
+  /* ---- side-by-side review layout + PDF viewer ---- */
+  main.wide{max-width:none}
+  #tab-review.split.active{display:grid;grid-template-columns:minmax(0,1fr) minmax(380px,46%);gap:18px;align-items:start}
+  #tab-review.split .reviewcol{min-width:0}
+  .finding{cursor:default}
+  #tab-review.split .finding[data-finding-page]{cursor:pointer}
+  #tab-review.split .finding[data-finding-page]:hover{border-color:var(--accent)}
+  .finding.activefind{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+  .finding .pg{font-size:11px;color:var(--accent);background:rgba(74,158,255,.12);border:1px solid var(--accent);padding:1px 7px;border-radius:5px;cursor:pointer}
+  #pdfPanel{position:sticky;top:78px;display:flex;flex-direction:column;height:calc(100vh - 100px);background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+  #pdfPanel.hidden{display:none!important}
+  .pdfbar{display:flex;align-items:center;gap:8px;padding:8px 11px;border-bottom:1px solid var(--line);background:var(--panel2);flex-wrap:wrap}
+  .pdfbar .nav{display:flex;align-items:center;gap:6px}
+  .pdfbar input.pageinp{width:48px;text-align:center;padding:4px 6px;font-size:12px}
+  .pdfbar .pgcount{font-size:12px;color:var(--dim)}
+  .pdfbar .spacer{flex:1}
+  .pdfbar .fname{font-size:11.5px;color:var(--dim);max-width:230px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .iconbtn{background:transparent;border:1px solid var(--line);color:var(--text);border-radius:6px;padding:4px 9px;cursor:pointer;font-size:13px;line-height:1}
+  .iconbtn:hover{border-color:var(--accent);background:var(--panel)}
+  .iconbtn:disabled{opacity:.4;cursor:not-allowed}
+  #pdfScroll{flex:1;overflow:auto;background:#0b0e12;text-align:center;padding:14px}
+  #pdfScroll canvas{max-width:100%;height:auto;box-shadow:0 2px 14px rgba(0,0,0,.5);background:#fff}
+  .pdfempty{color:var(--dim);padding:40px 20px;text-align:center;font-size:13px}
 </style>
 </head>
 <body>
@@ -111,6 +134,7 @@
 
 <!-- ============ REVIEW TAB ============ -->
 <section class="tab active" id="tab-review">
+ <div class="reviewcol">
   <div class="card" id="needSpecWarn">
     <div class="warnbox" style="margin:0">No project spec is loaded yet. Go to <a class="link" data-goto="spec">Project Spec</a> and load the Project Manual PDF first — reviews match a submittal to its spec section automatically.</div>
   </div>
@@ -134,6 +158,25 @@
     </div>
   </div>
   <div id="reviewResult"></div>
+ </div>
+ <div id="pdfPanel" class="hidden">
+   <div class="pdfbar">
+     <div class="nav">
+       <button class="iconbtn" id="pdfPrev" title="Previous page">‹</button>
+       <input type="text" class="pageinp" id="pdfPageInp" value="1">
+       <span class="pgcount" id="pdfPgCount">/ 0</span>
+       <button class="iconbtn" id="pdfNext" title="Next page">›</button>
+     </div>
+     <div class="nav">
+       <button class="iconbtn" id="pdfZoomOut" title="Zoom out">−</button>
+       <button class="iconbtn" id="pdfZoomIn" title="Zoom in">+</button>
+       <button class="iconbtn" id="pdfFit" title="Fit width">Fit</button>
+     </div>
+     <span class="spacer"></span>
+     <span class="fname" id="pdfFname"></span>
+   </div>
+   <div id="pdfScroll"><div class="pdfempty" id="pdfEmpty">No document loaded.</div><canvas id="pdfCanvas" class="hidden"></canvas></div>
+ </div>
 </section>
 
 <!-- ============ LOG TAB ============ -->
@@ -214,11 +257,14 @@
 
     <!-- Local fields -->
     <div id="provLocal" class="hidden" style="margin-top:16px">
-      <div class="warnbox" id="localPdfNote">Local models can't read a PDF directly, so the app extracts the submittal's <b>text</b> and sends that. Scanned/image-only submittals will need OCR first.</div>
+      <div class="warnbox" id="localPdfNote">By default the app extracts the submittal's <b>text</b> and sends that — scanned/image-only submittals need OCR first. If your model is a <b>vision</b> model (e.g. llava, qwen2.5-vl, llama3.2-vision), tick the box below to send rendered page images so it can read drawings directly.</div>
       <div class="row">
         <div><label>Server URL</label><input type="text" id="localUrl" placeholder="http://localhost:11434"></div>
         <div><label>Model name</label><input type="text" id="localModel" list="localModelList" autocomplete="off" placeholder="e.g. qwen2.5:7b, llama3.1, gemma3:4b"><datalist id="localModelList"></datalist></div>
       </div>
+      <label style="display:flex;align-items:center;gap:8px;margin-top:12px;cursor:pointer">
+        <input type="checkbox" id="localVision" style="width:auto;margin:0"> This model can read images (vision) — send rendered page images
+      </label>
       <div style="margin-top:8px;display:flex;gap:10px;align-items:center">
         <button class="btn ghost sm" id="detectModels" type="button">↻ Detect installed models</button>
         <span class="muted" id="detectStatus"></span>
@@ -272,6 +318,10 @@ You are reviewing on behalf of the design team. Be rigorous: flag every deviatio
 
 Ignore any transmittal / cover sheet that rides on top of the submittal (e.g. a general contractor transmittal). Review the actual product data, shop drawings, and technical content.
 
+A large part of the submittal is drawings, diagrams, and images. Examine the visual content carefully — drawings, details, dimensions, schedules, tables, stamps, and figures — not just the machine-readable text. Treat the images as primary evidence.
+
+For every finding, report the 1-based page number in the submittal PDF where it is found (count from the very first page, including any cover pages).
+
 Tag every finding with a severity:
 - "Deviation"  — conflicts with or fails to meet a specified requirement
 - "Minor"      — small issue, clarification, or housekeeping item
@@ -302,7 +352,12 @@ const cfg={
   set localModel(v){localStorage.setItem('sr_localmodel',v)},
   get numCtx(){return parseInt(localStorage.getItem('sr_numctx')||'32768',10)},
   set numCtx(v){localStorage.setItem('sr_numctx',String(v))},
+  // local model can read page images (vision) — sends rendered pages instead of text-only
+  get localVision(){return localStorage.getItem('sr_localvision')==='1'},
+  set localVision(v){localStorage.setItem('sr_localvision',v?'1':'0')},
 };
+// how many submittal pages to rasterize when sending images (cost/perf cap)
+const IMG_MAX_PAGES=30, IMG_SCALE=1.6, IMG_QUALITY=0.72;
 
 /* ---------- IndexedDB ---------- */
 function openDB(){
@@ -363,6 +418,25 @@ async function pdfToText(file,onPage){
   return {pages,numPages:pdf.numPages,chars};
 }
 
+/* ---------- PDF page rasterization (for image-based model input) ---------- */
+/* Renders up to maxPages pages to JPEG data URLs. Returns {images:[{page,dataUrl}], total, capped}. */
+async function pdfPageImages(file,{maxPages=IMG_MAX_PAGES,scale=IMG_SCALE,quality=IMG_QUALITY}={},onPage){
+  const buf=await file.arrayBuffer();
+  const pdf=await pdfjsLib.getDocument({data:buf}).promise;
+  const total=pdf.numPages, n=Math.min(total,maxPages), images=[];
+  const canvas=document.createElement('canvas');
+  const ctx=canvas.getContext('2d',{alpha:false});
+  for(let i=1;i<=n;i++){
+    const page=await pdf.getPage(i);
+    const vp=page.getViewport({scale});
+    canvas.width=Math.ceil(vp.width); canvas.height=Math.ceil(vp.height);
+    await page.render({canvasContext:ctx,viewport:vp}).promise;
+    images.push({page:i,dataUrl:canvas.toDataURL('image/jpeg',quality)});
+    if(onPage) onPage(i,n);
+  }
+  return {images,total,capped:total>n};
+}
+
 /* ---------- section parsing ---------- */
 function parseSections(pages){
   // build offset->page map
@@ -401,10 +475,9 @@ async function fileToBase64(file){
 /* ---------- model dispatch ---------- */
 async function runModel(spec,section,sub,priorFindings,maxTokens){
   const prov=cfg.provider;
-  const pdfCapable=(prov==='anthropic'); // local models get extracted text, not PDF blocks
-  const {blocks,promptText}=await buildContent(spec,section,sub,priorFindings,pdfCapable);
-  if(prov==='ollama')  return callOllama(promptText,maxTokens);
-  if(prov==='openai')  return callOpenAI(promptText,maxTokens);
+  const {blocks,promptText,images}=await buildContent(spec,section,sub,priorFindings,prov);
+  if(prov==='ollama')  return callOllama(promptText,maxTokens,images);
+  if(prov==='openai')  return callOpenAI(promptText,maxTokens,images);
   return callAnthropic(blocks,maxTokens);
 }
 
@@ -422,15 +495,17 @@ async function callAnthropic(contentBlocks,maxTokens){
   if(!r.ok){let detail='';try{const j=await r.json();detail=j.error?.message||JSON.stringify(j);}catch(e){detail=await r.text();}throw new Error('API '+r.status+': '+detail);}
   const j=await r.json();
   const text=(j.content||[]).filter(b=>b.type==='text').map(b=>b.text).join('');
-  return parseJSON(text);
+  return parseJSON(text,j.stop_reason==='max_tokens');
 }
 
 /* ---------- Ollama (native /api/chat) ---------- */
-async function callOllama(promptText,maxTokens){
+async function callOllama(promptText,maxTokens,images){
   if(!cfg.localModel) throw new Error('No model name set — open Settings, enter your model (or click “Detect installed models”).');
   const base=cfg.localUrl.replace(/\/+$/,'');
+  const msg={role:'user',content:promptText};
+  if(images&&images.length) msg.images=images.map(im=>im.dataUrl.split(',')[1]); // Ollama wants bare base64
   const body={model:cfg.localModel,stream:false,format:'json',
-    messages:[{role:'user',content:promptText}],
+    messages:[msg],
     options:{num_ctx:cfg.numCtx,temperature:0.2,num_predict:maxTokens||3500}};
   let r;
   try{r=await fetch(base+'/api/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});}
@@ -448,7 +523,7 @@ const REVIEW_SCHEMA={
     recommendedAction:{type:'string',enum:['Approved','Approved as Noted','Revise and Resubmit','Rejected']},
     findings:{type:'array',items:{type:'object',properties:{
       severity:{type:'string',enum:['Deviation','Minor','Question','Compliant']},
-      category:{type:'string'},specReference:{type:'string'},description:{type:'string'},location:{type:'string'}
+      category:{type:'string'},specReference:{type:'string'},description:{type:'string'},location:{type:'string'},page:{type:'integer'}
     },required:['severity','description']}},
     priorComments:{type:'array',items:{type:'object',properties:{
       prior:{type:'string'},status:{type:'string',enum:['Resolved','Not Resolved','Partial','N/A']},explanation:{type:'string'}
@@ -458,12 +533,15 @@ const REVIEW_SCHEMA={
 };
 
 /* ---------- OpenAI-compatible (LM Studio, llama.cpp, etc.) ---------- */
-async function callOpenAI(promptText,maxTokens){
+async function callOpenAI(promptText,maxTokens,images){
   if(!cfg.localModel) throw new Error('No model name set — open Settings, enter your model (or click “Detect installed models”).');
   const base=cfg.localUrl.replace(/\/+$/,'');
   const url=base+(/\/v1$/.test(base)?'':'/v1')+'/chat/completions';
   const headers={'content-type':'application/json','authorization':'Bearer '+(cfg.key||'local')};
-  const baseBody={model:cfg.localModel,temperature:0.2,max_tokens:maxTokens||3500,messages:[{role:'user',content:promptText}]};
+  const content=(images&&images.length)
+    ? [{type:'text',text:promptText},...images.map(im=>({type:'image_url',image_url:{url:im.dataUrl}}))]
+    : promptText;
+  const baseBody={model:cfg.localModel,temperature:0.2,max_tokens:maxTokens||3500,messages:[{role:'user',content}]};
   // Try structured output, then json_object, then plain — different servers support different things (LM Studio wants json_schema).
   const attempts=[
     {...baseBody,response_format:{type:'json_schema',json_schema:{name:'submittal_review',strict:false,schema:REVIEW_SCHEMA}}},
@@ -483,36 +561,75 @@ async function callOpenAI(promptText,maxTokens){
   }
   throw new Error(lastErr);
 }
-function parseJSON(text){
+function parseJSON(text,truncated){
   // locate the first balanced JSON object in the response (handles ```json fences and prose)
   try{return JSON.parse(text.trim());}catch(e){}
   let depth=0,start=text.indexOf('{'),inStr=false,esc=false;
-  for(let i=start;i<text.length;i++){
+  if(start>=0) for(let i=start;i<text.length;i++){
     const c=text[i];
     if(inStr){if(esc)esc=false;else if(c==='\\')esc=true;else if(c==='"')inStr=false;continue;}
     if(c==='"')inStr=true;else if(c==='{')depth++;else if(c==='}'){depth--;if(depth===0){try{return JSON.parse(text.slice(start,i+1));}catch(e){}}}
   }
-  throw new Error('Could not parse a structured review from the model response.');
+  // no balanced object closed — likely the response was cut off (max_tokens). Try to repair it.
+  if(start>=0){try{return JSON.parse(repairJSON(text.slice(start)));}catch(e){}}
+  console.warn('Unparseable model response:',text);
+  throw new Error(truncated
+    ? 'The review was cut off before it finished (hit the output token limit). Try a smaller submittal or a more concise prompt.'
+    : 'Could not parse a structured review from the model response.');
+}
+/* Best-effort repair of JSON truncated mid-output: close any open string, drop a dangling
+   trailing token, then close all still-open brackets in order. */
+function repairJSON(s){
+  let inStr=false,esc=false; const stack=[];
+  for(let i=0;i<s.length;i++){
+    const c=s[i];
+    if(inStr){if(esc)esc=false;else if(c==='\\')esc=true;else if(c==='"')inStr=false;continue;}
+    if(c==='"')inStr=true;
+    else if(c==='{')stack.push('}');
+    else if(c==='[')stack.push(']');
+    else if(c==='}'||c===']')stack.pop();
+  }
+  let out=s;
+  if(inStr) out+='"';                        // close an open string (keeps a partial value)
+  out=out.replace(/\s+$/,'');
+  out=out.replace(/,$/,'');                   // trailing comma
+  out=out.replace(/"[^"]*"\s*:\s*$/,'');      // dangling "key": with no value yet
+  out=out.replace(/,$/,'');                   // comma left in front of that key
+  for(let i=stack.length-1;i>=0;i--) out+=stack[i]; // close brackets, innermost first
+  return out;
 }
 
 /* ---------- build review content ---------- */
-/* pdfCapable=true (Anthropic): may attach the submittal as a PDF block.
-   pdfCapable=false (local models): always send extracted text, with tighter caps to fit local context. */
-async function buildContent(spec,section,sub,priorFindings,pdfCapable){
-  const blocks=[];
+/* Hybrid image delivery, by provider:
+   - Anthropic, size <= pdfLimit : attach the raw PDF (Claude reads text + page images natively).
+   - Anthropic, size  > pdfLimit : rasterize pages to image blocks (drawings preserved) + text supplement.
+   - Local + vision enabled       : send rendered page images + text supplement.
+   - Local, no vision             : extracted text only (tighter caps to fit local context). */
+async function buildContent(spec,section,sub,priorFindings,prov){
+  const blocks=[]; let images=[];
+  const isAnthropic=(prov==='anthropic');
   const sizeMB=sub.file.size/1048576;
-  const secCap=pdfCapable?120000:48000;
-  const subCap=pdfCapable?180000:48000;
+  const secCap=isAnthropic?120000:48000;
+  const subCap=isAnthropic?180000:48000;
   let submittalNote='';
-  const attachPdf=pdfCapable && sizeMB<=cfg.pdfLimit;
-  if(attachPdf){
+  if(isAnthropic && sizeMB<=cfg.pdfLimit){
     const b64=await fileToBase64(sub.file);
     blocks.push({type:'document',source:{type:'base64',media_type:'application/pdf',data:b64}});
-    submittalNote='(submittal attached above as a PDF document)';
+    submittalNote='(submittal attached above as a PDF document — read its text AND examine every drawing, detail and page image)';
+  }else if(isAnthropic){
+    // too large to attach raw: rasterize pages so drawings/images are not lost
+    const {images:imgs,total,capped}=await pdfPageImages(sub.file);
+    imgs.forEach(im=>blocks.push({type:'image',source:{type:'base64',media_type:'image/jpeg',data:im.dataUrl.split(',')[1]}}));
+    const {pages}=await pdfToText(sub.file);
+    submittalNote=`(${sizeMB.toFixed(1)}MB PDF too large to attach raw — ${imgs.length}${capped?` of ${total}`:''} page images attached above${capped?'; remaining pages omitted':''}). Extracted text supplement:\n`+pages.join('\n').slice(0,subCap);
+  }else if(cfg.localVision){
+    const {images:imgs,total,capped}=await pdfPageImages(sub.file);
+    images=imgs;
+    const {pages}=await pdfToText(sub.file);
+    submittalNote=`(${imgs.length}${capped?` of ${total}`:''} submittal page images attached${capped?'; remaining pages omitted':''}). Extracted text supplement:\n`+pages.join('\n').slice(0,subCap);
   }else{
     const {pages}=await pdfToText(sub.file);
-    const txt=pages.join('\n').slice(0,subCap);
-    submittalNote=(pdfCapable?'SUBMITTAL TEXT (extracted; '+sizeMB.toFixed(1)+'MB PDF too large to attach directly):\n':'SUBMITTAL TEXT (extracted from the PDF):\n')+txt;
+    submittalNote='SUBMITTAL TEXT (extracted from the PDF):\n'+pages.join('\n').slice(0,subCap);
   }
   let instr=cfg.prompt
     .replace('{SPEC}','')
@@ -549,14 +666,14 @@ Respond with ONLY a JSON object, no prose outside it, in exactly this shape:
   "summary": "1-3 sentence overall assessment",
   "recommendedAction": "Approved | Approved as Noted | Revise and Resubmit | Rejected",
   "findings": [
-    {"severity":"Deviation|Minor|Question|Compliant","category":"short label","specReference":"e.g. 2.1.A or 1.05.C","description":"the finding","location":"where in the submittal, if known"}
+    {"severity":"Deviation|Minor|Question|Compliant","category":"short label","specReference":"e.g. 2.1.A or 1.05.C","description":"the finding","location":"where in the submittal, if known","page":"1-based page number in the submittal PDF where this is found; omit if unknown"}
   ]${priorFindings&&priorFindings.length?`,
   "priorComments": [
     {"prior":"restate the prior finding briefly","status":"Resolved|Not Resolved|Partial|N/A","explanation":"how it was or wasn't addressed in this revision"}
   ]`:''}
 }`;
   blocks.push({type:'text',text:prompt});
-  return {blocks,promptText:prompt};
+  return {blocks,promptText:prompt,images};
 }
 
 /* ===================================================================== */
@@ -621,6 +738,72 @@ function updateSpecBadge(){
 }
 
 /* ===================================================================== */
+/*  PDF VIEWER (side panel)                                                */
+/* ===================================================================== */
+const VIEWER={doc:null,numPages:0,page:1,scale:1,fit:true,rendering:false,queued:false};
+
+function applyWide(){
+  const on=$('tab-review').classList.contains('split') && $('tab-review').classList.contains('active');
+  document.querySelector('main').classList.toggle('wide',on);
+}
+function showSplit(on){
+  $('tab-review').classList.toggle('split',on);
+  $('pdfPanel').classList.toggle('hidden',!on);
+  applyWide();
+}
+function viewerShowEmpty(msg){
+  VIEWER.doc=null;VIEWER.numPages=0;
+  $('pdfCanvas').classList.add('hidden');
+  const e=$('pdfEmpty');e.textContent=msg||'No document loaded.';e.classList.remove('hidden');
+  $('pdfPgCount').textContent='/ 0';$('pdfPageInp').value='1';
+}
+function viewerClear(){showSplit(false);viewerShowEmpty();$('pdfFname').textContent='';}
+
+async function viewerLoad(source,fname){
+  showSplit(true);
+  $('pdfEmpty').classList.add('hidden');
+  $('pdfFname').textContent=fname||'';
+  try{
+    const data=(source instanceof Blob)?await source.arrayBuffer():source;
+    const doc=await pdfjsLib.getDocument({data}).promise;
+    VIEWER.doc=doc;VIEWER.numPages=doc.numPages;VIEWER.page=1;VIEWER.fit=true;
+    $('pdfPgCount').textContent='/ '+doc.numPages;
+    $('pdfCanvas').classList.remove('hidden');
+    viewerGoto(1);
+  }catch(e){ viewerShowEmpty('Could not load PDF: '+e.message); }
+}
+
+function viewerGoto(n){
+  if(!VIEWER.doc) return;
+  n=Math.max(1,Math.min(VIEWER.numPages,n|0));
+  VIEWER.page=n;$('pdfPageInp').value=n;$('pdfScroll').scrollTop=0;
+  viewerRender();
+}
+
+async function viewerRender(){
+  if(!VIEWER.doc) return;
+  if(VIEWER.rendering){VIEWER.queued=true;return;}
+  VIEWER.rendering=true;
+  try{
+    const page=await VIEWER.doc.getPage(VIEWER.page);
+    const avail=$('pdfScroll').clientWidth-28; // 14px padding each side
+    const base=page.getViewport({scale:1});
+    let cssScale=VIEWER.fit?(avail/base.width):VIEWER.scale;
+    if(!Number.isFinite(cssScale)||cssScale<=0) cssScale=1;
+    VIEWER.scale=cssScale; // remember effective scale so zoom continues from fit
+    const dpr=window.devicePixelRatio||1;
+    const vp=page.getViewport({scale:cssScale*dpr});
+    const canvas=$('pdfCanvas'),ctx=canvas.getContext('2d',{alpha:false});
+    canvas.width=Math.ceil(vp.width);canvas.height=Math.ceil(vp.height);
+    canvas.style.width=Math.floor(vp.width/dpr)+'px';
+    canvas.style.height=Math.floor(vp.height/dpr)+'px';
+    await page.render({canvasContext:ctx,viewport:vp}).promise;
+  }catch(e){/* render race on rapid nav — next render wins */}
+  finally{ VIEWER.rendering=false; if(VIEWER.queued){VIEWER.queued=false;viewerRender();} }
+}
+function viewerZoom(factor){if(!VIEWER.doc)return;VIEWER.fit=false;VIEWER.scale=Math.max(0.2,Math.min(5,VIEWER.scale*factor));viewerRender();}
+
+/* ===================================================================== */
 /*  SUBMITTAL + REVIEW                                                     */
 /* ===================================================================== */
 function showParsedSubmittal(file){
@@ -628,6 +811,7 @@ function showParsedSubmittal(file){
   CURSUB={file,parsed};
   $('subParsed').classList.remove('hidden');
   $('reviewResult').innerHTML='';
+  viewerLoad(file,file.name); // show the PDF in the side panel right away
   const sizeMB=(file.size/1048576).toFixed(1);
   $('subMeta').innerHTML=[
     ['File',esc(parsed.name)],
@@ -686,7 +870,8 @@ async function runReview(){
     bar.style.width='55%';
     const provLabel=cfg.provider==='anthropic'?(cfg.model):(cfg.localModel+' (local)');
     $('reviewStatus').innerHTML='<span class="spinner"></span> '+esc(provLabel)+' is reviewing the submittal…';
-    const result=await runModel(SPEC,CURSUB.section,CURSUB,prior,4000);
+    // higher cap for cloud models (long, image-aware reviews); local models stay modest to fit context
+    const result=await runModel(SPEC,CURSUB.section,CURSUB,prior,cfg.provider==='anthropic'?8000:4000);
     bar.style.width='100%';
     const rec={
       baseNumber:CURSUB.parsed.baseNumber, code:CURSUB.parsed.code6,
@@ -698,7 +883,8 @@ async function runReview(){
       summary:result.summary||'', recommendedAction:result.recommendedAction||'',
       findings:Array.isArray(result.findings)?result.findings:[],
       priorComments:Array.isArray(result.priorComments)?result.priorComments:[],
-      isResubmittal:!!(prior&&prior.length)
+      isResubmittal:!!(prior&&prior.length),
+      pdfBlob:CURSUB.file // stored so the Review Log can reopen it in the viewer (a File is a Blob)
     };
     const id=await put('reviews',rec); rec.id=id;
     $('reviewStatus').textContent='Review saved to log.';
@@ -751,15 +937,18 @@ function renderReview(rec,host,scroll){
     html+=`<h2 style="font-size:14px;margin:18px 0 10px">Findings</h2>`;
   }
 
-  html+= rec.findings.length? rec.findings.map(f=>`<div class="finding">
+  html+= rec.findings.length? rec.findings.map((f,i)=>{
+    const pg=parseInt(f.page,10), hasPg=Number.isFinite(pg)&&pg>0;
+    return `<div class="finding"${hasPg?` data-finding-page="${pg}" data-finding-idx="${i}"`:''}>
       <div class="top">
         <span class="pill ${sevClass(f.severity)}">${esc(f.severity||'—')}</span>
         <span class="cat">${esc(f.category||'')}</span>
         ${f.specReference?`<span class="ref">spec ${esc(f.specReference)}</span>`:''}
+        ${hasPg?`<span class="pg" title="Jump to page ${pg}">p.${pg}</span>`:''}
       </div>
       <div>${esc(f.description||'')}</div>
       ${f.location?`<div class="loc">↳ ${esc(f.location)}</div>`:''}
-    </div>`).join('') : '<div class="muted">No findings returned.</div>';
+    </div>`;}).join('') : '<div class="muted">No findings returned.</div>';
 
   html+=`<div class="muted" style="margin-top:16px;font-size:11.5px">Reviewed ${new Date(rec.date).toLocaleString()} · ${esc(rec.model)} · spec "${esc(rec.specName||'')}"</div>`;
   html+='</div>';
@@ -813,6 +1002,9 @@ async function viewReview(id){
   if(!rec)return;
   switchTab('review');
   $('subParsed').classList.add('hidden');
+  CURSUB=null;
+  if(rec.pdfBlob) viewerLoad(rec.pdfBlob,rec.fileName);
+  else{ showSplit(true); viewerShowEmpty('PDF not stored for this review.'); $('pdfFname').textContent=rec.fileName||''; }
   renderReview(rec,$('reviewResult'),true);
 }
 
@@ -830,7 +1022,7 @@ function reviewToMarkdown(r){
     md+='\n';
   }
   md+=`## Findings (${r.findings.length})\n`;
-  r.findings.forEach((f,i)=>{md+=`${i+1}. **[${f.severity||'—'}]** ${f.category?f.category+' — ':''}${f.description||''}${f.specReference?` _(spec ${f.specReference})_`:''}${f.location?`\n   - ↳ ${f.location}`:''}\n`;});
+  r.findings.forEach((f,i)=>{const pg=parseInt(f.page,10),hasPg=Number.isFinite(pg)&&pg>0;md+=`${i+1}. **[${f.severity||'—'}]** ${f.category?f.category+' — ':''}${f.description||''}${f.specReference?` _(spec ${f.specReference})_`:''}${hasPg?` _(p.${pg})_`:''}${f.location?`\n   - ↳ ${f.location}`:''}\n`;});
   return md;
 }
 function download(name,text,mime){const b=new Blob([text],{type:mime||'text/plain'});const u=URL.createObjectURL(b);const a=document.createElement('a');a.href=u;a.download=name;a.click();URL.revokeObjectURL(u);}
@@ -851,6 +1043,7 @@ async function exportAllCsv(){
 function switchTab(name){
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active',b.dataset.tab===name));
   document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('active',t.id==='tab-'+name));
+  applyWide(); // full-width only while the split review tab is showing
   if(name==='log') refreshLog();
 }
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>switchTab(b.dataset.tab));
@@ -861,6 +1054,12 @@ document.body.addEventListener('click',e=>{
   const vr=e.target.closest('[data-viewrev]'); if(vr){viewReview(+vr.dataset.viewrev);return;}
   const dr=e.target.closest('[data-delrev]'); if(dr){if(confirm('Delete this review?'))del('reviews',+dr.dataset.delrev).then(refreshLog);return;}
   const em=e.target.closest('[data-export-md]'); if(em){exportMd(+em.dataset.exportMd);return;}
+  const fp=e.target.closest('[data-finding-page]'); if(fp){
+    const pg=parseInt(fp.dataset.findingPage,10);
+    if(pg){ if($('pdfPanel').classList.contains('hidden')) showSplit(true); viewerGoto(pg);
+      document.querySelectorAll('.finding.activefind').forEach(x=>x.classList.remove('activefind')); fp.classList.add('activefind'); }
+    return;
+  }
 });
 async function useSpec(id){const all=await getAll('specs');SPEC=all.find(s=>s.id===id);await refreshSpecUI();updateSpecBadge();renderSectionList();toast('Switched active spec.','ok');}
 async function delSpec(id){if(!confirm('Delete this spec version?'))return;await del('specs',id);if(SPEC&&SPEC.id===id)SPEC=null;await refreshSpecUI();updateSpecBadge();renderSectionList();}
@@ -878,7 +1077,15 @@ wireDrop('specDrop','specFile',f=>{if(!$('specName').value)$('specName').value=f
 wireDrop('subDrop','subFile',showParsedSubmittal);
 
 $('runReviewBtn').onclick=runReview;
-$('clearSubBtn').onclick=()=>{CURSUB=null;$('subParsed').classList.add('hidden');$('reviewResult').innerHTML='';$('subFile').value='';};
+$('clearSubBtn').onclick=()=>{CURSUB=null;$('subParsed').classList.add('hidden');$('reviewResult').innerHTML='';$('subFile').value='';viewerClear();};
+/* pdf viewer controls */
+$('pdfPrev').onclick=()=>viewerGoto(VIEWER.page-1);
+$('pdfNext').onclick=()=>viewerGoto(VIEWER.page+1);
+$('pdfPageInp').onchange=()=>viewerGoto(parseInt($('pdfPageInp').value,10)||1);
+$('pdfZoomIn').onclick=()=>viewerZoom(1.2);
+$('pdfZoomOut').onclick=()=>viewerZoom(1/1.2);
+$('pdfFit').onclick=()=>{VIEWER.fit=true;viewerRender();};
+let _rzTimer; window.addEventListener('resize',()=>{clearTimeout(_rzTimer);_rzTimer=setTimeout(()=>{if(VIEWER.fit)viewerRender();},150);});
 $('secSearch').oninput=renderSectionList;
 $('logSearch').oninput=refreshLog;
 $('exportAllBtn').onclick=exportAllCsv;
@@ -940,6 +1147,7 @@ $('saveSettings').onclick=()=>{
   cfg.localUrl=$('localUrl').value.trim()||$('localUrl').placeholder;
   cfg.localModel=$('localModel').value.trim();
   cfg.numCtx=parseInt($('numCtx').value,10)||32768;
+  cfg.localVision=$('localVision').checked;
   if($('apiKeyLocal').value.trim()) cfg.key=$('apiKeyLocal').value.trim(); // reuse key store for local bearer if provided
   $('settingsStatus').textContent='Saved.';toast('Settings saved','ok');
 };
@@ -978,6 +1186,7 @@ $('wipeData').onclick=async()=>{if(!confirm('Erase ALL specs and reviews from th
   $('localUrl').value=cfg.localUrl;
   $('localModel').value=cfg.localModel;
   $('numCtx').value=cfg.numCtx;
+  $('localVision').checked=cfg.localVision;
   $('promptTpl').value=cfg.prompt;
   applyProviderUI();
   DB=await openDB();
