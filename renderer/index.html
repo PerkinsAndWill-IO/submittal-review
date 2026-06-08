@@ -138,6 +138,7 @@
 <nav>
   <button data-tab="review" class="active">Review</button>
   <button data-tab="log">Review Log</button>
+  <button data-tab="extractions">Extractions</button>
   <button data-tab="spec">Project Spec</button>
   <button data-tab="settings">Settings</button>
 </nav>
@@ -236,6 +237,19 @@
     </div>
     <div id="logBody"></div>
   </div>
+</section>
+
+<!-- ============ EXTRACTIONS TAB ============ -->
+<section class="tab" id="tab-extractions">
+  <div class="card">
+    <h2>Extracted submittals</h2>
+    <div class="desc">Every Step-1 extraction is saved here so you don't lose it — survives Clear, a new submittal, and restarts. View, export (Word / Markdown), or delete any of them.</div>
+    <div class="row" style="margin-bottom:14px">
+      <div><input type="text" id="extractSearch" placeholder="Filter by base number or filename…"></div>
+    </div>
+    <div id="extractList"></div>
+  </div>
+  <div id="extractView"></div>
 </section>
 
 <!-- ============ SPEC TAB ============ -->
@@ -432,12 +446,17 @@ const IMG_MAX_PAGES=30, IMG_SCALE=1.6, IMG_QUALITY=0.72;
 /* ---------- IndexedDB ---------- */
 function openDB(){
   return new Promise((res,rej)=>{
-    const r=indexedDB.open('submittal_review',1);
+    const r=indexedDB.open('submittal_review',2);
     r.onupgradeneeded=e=>{
       const db=e.target.result;
       if(!db.objectStoreNames.contains('specs')) db.createObjectStore('specs',{keyPath:'id',autoIncrement:true});
       if(!db.objectStoreNames.contains('reviews')){
         const s=db.createObjectStore('reviews',{keyPath:'id',autoIncrement:true});
+        s.createIndex('base','baseNumber',{unique:false});
+      }
+      // v2: persist Step-1 extractions so they survive Clear / new submittal / app restart
+      if(!db.objectStoreNames.contains('extractions')){
+        const s=db.createObjectStore('extractions',{keyPath:'id',autoIncrement:true});
         s.createIndex('base','baseNumber',{unique:false});
       }
     };
@@ -884,9 +903,15 @@ async function doExtract(){
       else $('extractStatus').innerHTML=`<span class="spinner"></span> Describing page ${i} / ${n} (${vision?'vision':'text'})…`;
     });
     CURSUB.extraction=ex;
+    // persist so the extraction isn't lost on Clear / new submittal / app restart (Extractions tab)
+    const exRec={baseNumber:CURSUB.parsed.baseNumber||'',fileName:CURSUB.parsed.name,
+      sectionCode:CURSUB.parsed.ok?CURSUB.parsed.sectionCode:'',pages:ex.pages,overview:ex.overview,
+      numPages:ex.numPages,visionMode:ex.visionMode,createdAt:new Date().toISOString()};
+    if(CURSUB.extractionRecordId) exRec.id=CURSUB.extractionRecordId; // re-extract updates the same record
+    try{ CURSUB.extractionRecordId=await put('extractions',exRec); }catch(e){}
     $('extractProg').classList.add('hidden'); bar.style.width='0';
-    $('extractStatus').textContent=`Extracted ${ex.numPages} page(s) in ${((Date.now()-t0)/1000).toFixed(1)}s — the review will use this.`;
-    renderExtraction(ex,$('extractResult'));
+    $('extractStatus').textContent=`Extracted ${ex.numPages} page(s) in ${((Date.now()-t0)/1000).toFixed(1)}s — saved to Extractions; the review will use this.`;
+    renderExtraction(ex,$('extractResult'),CURSUB.extractionRecordId);
     toast('Extraction complete','ok');
     return true;
   }catch(e){
@@ -897,14 +922,15 @@ async function doExtract(){
   }finally{ btn.disabled=false; $('runReviewBtn').disabled=!(CURSUB&&CURSUB.section); }
 }
 
-function renderExtraction(ex,host){
+function renderExtraction(ex,host,recId){
   const errs=ex.pages.filter(p=>p.error).length;
   let html=`<div class="card" style="margin-bottom:0">
     <div class="actionbar" style="background:rgba(74,158,255,.08);border-color:var(--accent);color:#a9d2ff">
       <span style="font-size:16px">📄</span>
       <span>Extracted ${ex.numPages} page(s)${errs?` · ${errs} failed`:''} — this is the info the review reads</span>
       <span class="spacer" style="flex:1"></span>
-      <button class="btn ghost sm" id="extractMdBtn">Export</button>
+      <button class="btn ghost sm" data-ext-doc="${recId}">Export Word</button>
+      <button class="btn ghost sm" data-ext-md="${recId}" style="margin-left:6px">Export MD</button>
     </div>
     <h2 style="font-size:14px;margin:4px 0 8px">Overview</h2>
     <p style="margin:0 0 12px;white-space:pre-wrap">${esc(ex.overview)}</p>
@@ -920,6 +946,54 @@ function extractionToMarkdown(name,ex){
   let md=`# ${name} — extracted description\n\n## Overview\n\n${ex.overview}\n\n---\n\n`;
   ex.pages.forEach(p=>{md+=`## Page ${p.number}${p.usedVision?' _(vision)_':''}\n\n${p.description}\n\n`;});
   return md;
+}
+function extractionToDocHtml(name,ex){
+  const pages=ex.pages.map(p=>`<div style="margin:0 0 14px;padding:10px 12px;border:1px solid #ccc;border-left:4px solid ${p.usedVision?'#6c3fb5':'#1e8449'}">
+    <p style="margin:0 0 5px"><b>Page ${p.number}</b>&nbsp;&nbsp;<span style="color:#666">${p.usedVision?'vision':'text'}</span>${p.error?' &#8212; <span style="color:#c0392b">error</span>':''}</p>
+    <div style="white-space:pre-wrap">${esc(p.description)}</div></div>`).join('');
+  return `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="utf-8">
+<title>${esc(name)} — extracted description</title>
+<style>
+body{font-family:Calibri,Arial,sans-serif;font-size:11pt;color:#1a1a1a}
+h1{font-size:17pt;margin:0 0 6px}
+h2{font-size:13pt;border-bottom:1px solid #ccc;padding-bottom:3px;margin:20px 0 8px}
+</style></head><body>
+<h1>${esc(name)} &#8212; extracted description</h1>
+<h2>Overview</h2>
+<div style="white-space:pre-wrap">${esc(ex.overview)}</div>
+<h2>Page-by-page (${ex.numPages})</h2>
+${pages}
+</body></html>`;
+}
+
+/* ---------- saved extractions (own IndexedDB store) ---------- */
+async function getExtraction(id){const all=await getAll('extractions');return all.find(x=>x.id===id);}
+async function exportExtractionDoc(id){const r=await getExtraction(id);if(r)download((r.baseNumber||'submittal')+'-description.doc',extractionToDocHtml(r.fileName,r),'application/msword');}
+async function exportExtractionMd(id){const r=await getExtraction(id);if(r)download((r.baseNumber||'submittal')+'-description.md',extractionToMarkdown(r.fileName,r),'text/markdown');}
+async function viewExtraction(id){const r=await getExtraction(id);if(!r)return;renderExtraction(r,$('extractView'),r.id);$('extractView').scrollIntoView({behavior:'smooth',block:'start'});}
+async function refreshExtractions(){
+  const all=await getAll('extractions');
+  const host=$('extractList');
+  if(!all.length){host.innerHTML='<div class="empty">No extractions yet. Run Step 1 on the Review tab.</div>';$('extractView').innerHTML='';return;}
+  const q=($('extractSearch').value||'').toLowerCase();
+  all.sort((a,b)=>(b.createdAt||'').localeCompare(a.createdAt||''));
+  let any=false;
+  let out='<table><thead><tr><th>Submittal</th><th>Pages</th><th>Vision</th><th>Extracted</th><th></th></tr></thead><tbody>';
+  for(const r of all){
+    const blob=((r.baseNumber||'')+' '+(r.fileName||'')).toLowerCase();
+    if(q&&!blob.includes(q)) continue;
+    any=true;
+    const errs=(r.pages||[]).filter(p=>p.error).length;
+    out+=`<tr>
+      <td>${esc(r.fileName||'')}<div class="muted" style="font-size:11px">${esc(r.baseNumber||'')}${errs?` · ${errs} failed`:''}</div></td>
+      <td>${r.numPages}</td>
+      <td class="muted">${esc(r.visionMode||'')}</td>
+      <td class="muted">${esc(new Date(r.createdAt).toLocaleString())}</td>
+      <td style="white-space:nowrap"><a class="link" data-viewext="${r.id}">View</a> · <a class="link" data-ext-doc="${r.id}">Word</a> · <a class="link" data-ext-md="${r.id}">MD</a> · <a class="link" data-delext="${r.id}">Delete</a></td>
+    </tr>`;
+  }
+  out+='</tbody></table>';
+  host.innerHTML=any?out:'<div class="empty">No match.</div>';
 }
 
 /* ===================================================================== */
@@ -1059,6 +1133,7 @@ function showParsedSubmittal(file){
   $('reviewResult').innerHTML='';
   // reset Step 1 extraction state for the new submittal
   CURSUB.extraction=null;
+  CURSUB.extractionRecordId=null;
   $('extractResult').innerHTML='';
   $('extractStatus').textContent='';
   $('visionMode').value=cfg.visionMode;
@@ -1145,6 +1220,7 @@ async function runReview(){
       isResubmittal:!!(prior&&prior.length),
       extractionOverview:CURSUB.extraction?CURSUB.extraction.overview:'',
       extractionPages:CURSUB.extraction?CURSUB.extraction.pages.length:0,
+      extractionId:CURSUB.extractionRecordId||null,
       pdfBlob:CURSUB.file // stored so the Review Log can reopen it in the viewer (a File is a Blob)
     };
     const id=await put('reviews',rec); rec.id=id;
@@ -1407,6 +1483,7 @@ function switchTab(name){
   document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('active',t.id==='tab-'+name));
   applyWide(); // full-width only while the split review tab is showing
   if(name==='log') refreshLog();
+  if(name==='extractions') refreshExtractions();
 }
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>switchTab(b.dataset.tab));
 document.body.addEventListener('click',e=>{
@@ -1417,7 +1494,10 @@ document.body.addEventListener('click',e=>{
   const dr=e.target.closest('[data-delrev]'); if(dr){if(confirm('Delete this review?'))del('reviews',+dr.dataset.delrev).then(refreshLog);return;}
   const ed=e.target.closest('[data-export-doc]'); if(ed){exportDoc(+ed.dataset.exportDoc);return;}
   const em=e.target.closest('[data-export-md]'); if(em){exportMd(+em.dataset.exportMd);return;}
-  const xm=e.target.closest('#extractMdBtn'); if(xm){ if(CURSUB&&CURSUB.extraction) download((CURSUB.parsed.baseNumber||'submittal')+'-description.md',extractionToMarkdown(CURSUB.parsed.name,CURSUB.extraction),'text/markdown'); return; }
+  const xd=e.target.closest('[data-ext-doc]'); if(xd){ exportExtractionDoc(+xd.dataset.extDoc); return; }
+  const xm=e.target.closest('[data-ext-md]'); if(xm){ exportExtractionMd(+xm.dataset.extMd); return; }
+  const ve=e.target.closest('[data-viewext]'); if(ve){ viewExtraction(+ve.dataset.viewext); return; }
+  const de=e.target.closest('[data-delext]'); if(de){ if(confirm('Delete this saved extraction?')) del('extractions',+de.dataset.delext).then(refreshExtractions); return; }
   const lo=e.target.closest('[data-locate]'); if(lo){const [rid,fi]=lo.dataset.locate.split(':');openSpecLocate(+rid,+fi);return;}
   const fp=e.target.closest('[data-finding-page]'); if(fp){
     const pg=parseInt(fp.dataset.findingPage,10);
@@ -1459,6 +1539,7 @@ $('pdfFit').onclick=()=>{VIEWER.fit=true;viewerRender();};
 let _rzTimer; window.addEventListener('resize',()=>{clearTimeout(_rzTimer);_rzTimer=setTimeout(()=>{if(VIEWER.fit)viewerRender();},150);});
 $('secSearch').oninput=renderSectionList;
 $('logSearch').oninput=refreshLog;
+$('extractSearch').oninput=refreshExtractions;
 $('exportAllBtn').onclick=exportAllCsv;
 
 /* settings */
