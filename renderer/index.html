@@ -1172,7 +1172,8 @@ function renderReview(rec,host,scroll){
       <span style="font-size:18px">●</span>
       <span>Recommended action: ${esc(rec.recommendedAction||'—')}</span>
       <span class="spacer" style="flex:1"></span>
-      <button class="btn ghost sm" data-export-md="${rec.id}">Export</button>
+      <button class="btn ghost sm" data-export-doc="${rec.id}">Export Word</button>
+      <button class="btn ghost sm" data-export-md="${rec.id}" style="margin-left:6px">Export MD</button>
     </div>
     <div class="meta-grid">
       <div class="m"><div class="k">Section</div><div class="v">${rec.sectionCode}</div></div>
@@ -1341,6 +1342,53 @@ function reviewToMarkdown(r){
 }
 function download(name,text,mime){const b=new Blob([text],{type:mime||'text/plain'});const u=URL.createObjectURL(b);const a=document.createElement('a');a.href=u;a.download=name;a.click();URL.revokeObjectURL(u);}
 async function exportMd(id){const all=await getAll('reviews');const r=all.find(x=>x.id===id);if(r)download(r.baseNumber+(r.revision?('-'+String(r.revision).padStart(2,'0')):'')+'-review.md',reviewToMarkdown(r),'text/markdown');}
+
+/* ---------- Word (.doc) export — HTML document Word opens natively ---------- */
+function reviewToDocHtml(r){
+  const counts={Deviation:0,Minor:0,Question:0,Compliant:0};
+  r.findings.forEach(f=>{const k=(f.severity||'').replace(/^./,c=>c.toUpperCase());if(counts[k]!=null)counts[k]++;});
+  const sevColor=s=>{s=sevClass(s);return s==='dev'?'#c0392b':s==='minor'?'#b9770e':s==='q'?'#6c3fb5':'#1e8449';};
+  const actColor=()=>{const a=actionClass(r.recommendedAction);return a==='approved'?'#1e8449':a==='noted'?'#b9770e':'#c0392b';};
+  const findings=r.findings.map(f=>{
+    const pg=parseInt(f.page,10),hasPg=Number.isFinite(pg)&&pg>0;
+    return `<div style="margin:0 0 14px;padding:10px 12px;border:1px solid #ccc;border-left:4px solid ${sevColor(f.severity)}">
+      <p style="margin:0 0 5px"><b style="color:${sevColor(f.severity)}">${esc(f.severity||'—')}</b>&nbsp;&nbsp;<b>${esc(f.category||'')}</b>${f.specReference?`&nbsp;&nbsp;<span style="color:#666">(spec ${esc(f.specReference)})</span>`:''}${hasPg?`&nbsp;&nbsp;<span style="color:#666">[p.${pg}]</span>`:''}</p>
+      <p style="margin:0 0 4px">${esc(f.description||'')}</p>
+      ${f.location?`<p style="margin:0;color:#666;font-size:10pt">&#8627; ${esc(f.location)}</p>`:''}
+      ${f.specText?`<p style="margin:7px 0 0;padding:7px 11px;border-left:3px solid #2d7dd2;background:#eef4fb;font-style:italic;color:#333">Spec ${esc(f.specReference||'')}: &#8220;${esc(f.specText)}&#8221;</p>`:''}
+    </div>`;}).join('')||'<p>No findings returned.</p>';
+  let prior='';
+  if(r.isResubmittal&&r.priorComments&&r.priorComments.length){
+    prior='<h2>Prior comments &#8212; addressed?</h2>'+r.priorComments.map(p=>`<div style="margin:0 0 10px;padding:8px 11px;border:1px solid #ccc"><p style="margin:0 0 4px"><b>[${esc(p.status||'—')}]</b> ${esc(p.prior||'')}</p><p style="margin:0">${esc(p.explanation||'')}</p></div>`).join('');
+  }
+  return `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="utf-8">
+<title>Submittal Review ${esc(r.sectionCode)}</title>
+<style>
+body{font-family:Calibri,Arial,sans-serif;font-size:11pt;color:#1a1a1a}
+h1{font-size:17pt;margin:0 0 4px}
+h2{font-size:13pt;border-bottom:1px solid #ccc;padding-bottom:3px;margin:20px 0 8px}
+table.meta{border-collapse:collapse;margin:10px 0;width:100%}
+table.meta td{border:1px solid #ccc;padding:4px 8px;font-size:10.5pt}
+table.meta td.k{background:#f2f2f2;font-weight:bold;width:120px}
+</style></head><body>
+<h1>Submittal Review &#8212; ${esc(r.sectionCode)} ${esc(r.sectionTitle)}</h1>
+<p style="font-size:13pt;margin:0 0 12px"><b style="color:${actColor()}">Recommended action: ${esc(r.recommendedAction||'—')}</b></p>
+<table class="meta">
+  <tr><td class="k">Submittal</td><td colspan="3">${esc(r.fileName)}</td></tr>
+  <tr><td class="k">Base number</td><td>${esc(r.baseNumber)}</td><td class="k">Revision</td><td>${r.revision?String(r.revision).padStart(2,'0'):'—'}</td></tr>
+  <tr><td class="k">Type</td><td>${esc(r.submittalType||'—')}</td><td class="k">Findings</td><td>${r.findings.length}</td></tr>
+  <tr><td class="k">Reviewed</td><td>${esc(new Date(r.date).toLocaleString())}</td><td class="k">Model</td><td>${esc(r.model||'')}</td></tr>
+  <tr><td class="k">Spec</td><td colspan="3">${esc(r.specName||'')}</td></tr>
+</table>
+<p>${counts.Deviation} Deviation &#183; ${counts.Minor} Minor &#183; ${counts.Question} Question &#183; ${counts.Compliant} Compliant</p>
+<h2>Summary</h2><p>${esc(r.summary||'')}</p>
+${r.extractionOverview?`<h2>Submittal overview (extracted)</h2><p>${esc(r.extractionOverview)}</p>`:''}
+${prior}
+<h2>Findings (${r.findings.length})</h2>
+${findings}
+</body></html>`;
+}
+async function exportDoc(id){const all=await getAll('reviews');const r=all.find(x=>x.id===id);if(r)download(r.baseNumber+(r.revision?('-'+String(r.revision).padStart(2,'0')):'')+'-review.doc',reviewToDocHtml(r),'application/msword');}
 async function exportAllCsv(){
   const all=await getAll('reviews');
   if(!all.length){toast('No reviews to export.','err');return;}
@@ -1367,6 +1415,7 @@ document.body.addEventListener('click',e=>{
   const ds=e.target.closest('[data-delspec]'); if(ds){delSpec(+ds.dataset.delspec);return;}
   const vr=e.target.closest('[data-viewrev]'); if(vr){viewReview(+vr.dataset.viewrev);return;}
   const dr=e.target.closest('[data-delrev]'); if(dr){if(confirm('Delete this review?'))del('reviews',+dr.dataset.delrev).then(refreshLog);return;}
+  const ed=e.target.closest('[data-export-doc]'); if(ed){exportDoc(+ed.dataset.exportDoc);return;}
   const em=e.target.closest('[data-export-md]'); if(em){exportMd(+em.dataset.exportMd);return;}
   const xm=e.target.closest('#extractMdBtn'); if(xm){ if(CURSUB&&CURSUB.extraction) download((CURSUB.parsed.baseNumber||'submittal')+'-description.md',extractionToMarkdown(CURSUB.parsed.name,CURSUB.extraction),'text/markdown'); return; }
   const lo=e.target.closest('[data-locate]'); if(lo){const [rid,fi]=lo.dataset.locate.split(':');openSpecLocate(+rid,+fi);return;}
