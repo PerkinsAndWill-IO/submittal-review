@@ -297,6 +297,13 @@
           <input type="text" id="pdfLimit" value="20">
         </div>
       </div>
+      <div class="row" style="margin-top:14px">
+        <div>
+          <label>Max review output tokens</label>
+          <input type="text" id="reviewMaxTokens" value="16000">
+          <div class="muted" style="margin-top:5px">Caps how many findings fit before the response is cut off. Raise if long reviews look truncated; keep ≤ 16000 (the app calls the API without streaming).</div>
+        </div>
+      </div>
     </div>
 
     <!-- Local fields -->
@@ -396,6 +403,10 @@ const cfg={
   set prompt(v){localStorage.setItem('sr_prompt',v)},
   get pdfLimit(){return parseFloat(localStorage.getItem('sr_pdflimit')||'20')},
   set pdfLimit(v){localStorage.setItem('sr_pdflimit',String(v))},
+  // max output tokens for the review call (caps how many findings fit before the response is truncated).
+  // Non-streaming fetch, so keep <= ~16000 to avoid HTTP timeouts.
+  get reviewMaxTokens(){return parseInt(localStorage.getItem('sr_reviewmaxtok')||'16000',10)},
+  set reviewMaxTokens(v){localStorage.setItem('sr_reviewmaxtok',String(v))},
   // provider: 'anthropic' | 'ollama' | 'openai' — default to local (LM Studio) so a shared copy works out of the box
   get provider(){return localStorage.getItem('sr_provider')||'openai'},
   set provider(v){localStorage.setItem('sr_provider',v)},
@@ -785,7 +796,9 @@ async function anthropicText(system,userText,imageDataUrl,maxTokens){
   const content=[];
   if(imageDataUrl) content.push({type:'image',source:{type:'base64',media_type:'image/jpeg',data:imageDataUrl.split(',')[1]}});
   content.push({type:'text',text:userText});
-  const body={model:cfg.model,max_tokens:maxTokens||1200,temperature:0.2,system,messages:[{role:'user',content}]};
+  // note: no `temperature` — some Anthropic models reject it ("temperature is deprecated for this model"),
+  // matching the review call (callAnthropic) which also omits it.
+  const body={model:cfg.model,max_tokens:maxTokens||1200,system,messages:[{role:'user',content}]};
   const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',
     headers:{'content-type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
     body:JSON.stringify(body)});
@@ -1117,7 +1130,7 @@ async function runReview(){
     const provLabel=cfg.provider==='anthropic'?(cfg.model):(cfg.localModel+' (local)');
     $('reviewStatus').innerHTML='<span class="spinner"></span> '+esc(provLabel)+' is reviewing the submittal…';
     // higher cap for cloud models (long, image-aware reviews); local models stay modest to fit context
-    const result=await runModel(SPEC,CURSUB.section,CURSUB,prior,cfg.provider==='anthropic'?8000:4000);
+    const result=await runModel(SPEC,CURSUB.section,CURSUB,prior,cfg.provider==='anthropic'?cfg.reviewMaxTokens:4000);
     bar.style.width='100%';
     const rec={
       baseNumber:CURSUB.parsed.baseNumber, code:CURSUB.parsed.code6,
@@ -1452,6 +1465,7 @@ $('saveSettings').onclick=()=>{
   cfg.key=$('apiKey').value.trim();
   cfg.model=$('model').value;
   cfg.pdfLimit=parseFloat($('pdfLimit').value)||20;
+  cfg.reviewMaxTokens=parseInt($('reviewMaxTokens').value,10)||16000;
   cfg.prompt=$('promptTpl').value;
   cfg.localUrl=$('localUrl').value.trim()||$('localUrl').placeholder;
   cfg.localModel=$('localModel').value.trim();
@@ -1492,6 +1506,7 @@ $('wipeData').onclick=async()=>{if(!confirm('Erase ALL specs and reviews from th
   $('apiKey').value=cfg.key;
   $('model').value=cfg.model;
   $('pdfLimit').value=cfg.pdfLimit;
+  $('reviewMaxTokens').value=cfg.reviewMaxTokens;
   $('localUrl').value=cfg.localUrl;
   $('localModel').value=cfg.localModel;
   $('numCtx').value=cfg.numCtx;
