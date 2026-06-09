@@ -139,6 +139,7 @@
   <button data-tab="review" class="active">Review</button>
   <button data-tab="log">Review Log</button>
   <button data-tab="extractions">Extractions</button>
+  <button data-tab="checklists">Checklists</button>
   <button data-tab="spec">Project Spec</button>
   <button data-tab="settings">Settings</button>
 </nav>
@@ -152,7 +153,7 @@
   </div>
   <div class="card">
     <h2>Review a submittal</h2>
-    <div class="desc">Drop a submittal PDF. The filename's MasterFormat code is parsed to auto-match the spec section. Then <b>Step 1</b> reads the PDF page-by-page (text + vision for drawings/photos) and writes a description; <b>Step 2</b> runs the spec review against that extracted info. Resubmittals are detected automatically and checked against the prior review.</div>
+    <div class="desc">Drop a submittal PDF. The filename's MasterFormat code is parsed to auto-match the spec section. <b>Step 1</b> reads the PDF page-by-page (text + vision) and writes a description; <b>Step 2</b> distills a requirements checklist from the spec section and the sections it references; <b>Step 3</b> reviews the submittal against the spec, guided by that checklist. Resubmittals are detected automatically and checked against the prior review.</div>
     <div class="drop" id="subDrop">
       <div class="big">Drop submittal PDF here</div>
       <div class="muted">or click to choose · e.g. <code>042200.002-02 - PD - Concrete Unit Masonry.pdf</code></div>
@@ -189,15 +190,27 @@
       </div>
       <div id="extractResult" style="margin-top:14px"></div>
 
-      <!-- Step 2 — Review against the spec -->
+      <!-- Step 2 — Build review checklist -->
       <div style="margin-top:18px;padding-top:16px;border-top:1px solid var(--line)">
-        <label style="font-size:13px;color:var(--text)">Step 2 — Review against the spec</label>
+        <label style="font-size:13px;color:var(--text)">Step 2 — Build review checklist</label>
+        <div class="muted" style="margin:2px 0 10px">Reads the matched spec section <b>and the related sections it references</b>, then distills the requirements the submittal must satisfy — the checklist the review compares against.</div>
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+          <button class="btn ghost" id="checklistBtn">Build checklist</button>
+          <span class="statusline" id="checklistStatus"></span>
+        </div>
+        <div class="progress hidden" id="checklistProg"><div></div></div>
+      </div>
+      <div id="checklistResult" style="margin-top:14px"></div>
+
+      <!-- Step 3 — Review against the spec -->
+      <div style="margin-top:18px;padding-top:16px;border-top:1px solid var(--line)">
+        <label style="font-size:13px;color:var(--text)">Step 3 — Review against the spec</label>
         <div style="margin-top:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
           <button class="btn" id="runReviewBtn">Run AI review</button>
           <button class="btn ghost sm" id="clearSubBtn">Clear</button>
           <span class="statusline" id="reviewStatus"></span>
         </div>
-        <div class="muted" style="margin-top:6px">If you haven't run Step 1 yet, the review extracts the info first, then reviews it.</div>
+        <div class="muted" style="margin-top:6px">If you haven't run Steps 1–2 yet, the review runs them first (extract → checklist), then reviews.</div>
         <div class="progress hidden" id="reviewProg"><div></div></div>
       </div>
     </div>
@@ -250,6 +263,19 @@
     <div id="extractList"></div>
   </div>
   <div id="extractView"></div>
+</section>
+
+<!-- ============ CHECKLISTS TAB ============ -->
+<section class="tab" id="tab-checklists">
+  <div class="card">
+    <h2>Review checklists</h2>
+    <div class="desc">Requirement checklists distilled from each spec section (with the related sections it references captured). Saved here so you don't lose them — view, export (Word / Markdown), or delete.</div>
+    <div class="row" style="margin-bottom:14px">
+      <div><input type="text" id="checklistSearch" placeholder="Filter by section, title, or filename…"></div>
+    </div>
+    <div id="checklistList"></div>
+  </div>
+  <div id="checklistViewHost"></div>
 </section>
 
 <!-- ============ SPEC TAB ============ -->
@@ -446,7 +472,7 @@ const IMG_MAX_PAGES=30, IMG_SCALE=1.6, IMG_QUALITY=0.72;
 /* ---------- IndexedDB ---------- */
 function openDB(){
   return new Promise((res,rej)=>{
-    const r=indexedDB.open('submittal_review',2);
+    const r=indexedDB.open('submittal_review',3);
     r.onupgradeneeded=e=>{
       const db=e.target.result;
       if(!db.objectStoreNames.contains('specs')) db.createObjectStore('specs',{keyPath:'id',autoIncrement:true});
@@ -457,6 +483,11 @@ function openDB(){
       // v2: persist Step-1 extractions so they survive Clear / new submittal / app restart
       if(!db.objectStoreNames.contains('extractions')){
         const s=db.createObjectStore('extractions',{keyPath:'id',autoIncrement:true});
+        s.createIndex('base','baseNumber',{unique:false});
+      }
+      // v3: persist Step-2 review checklists
+      if(!db.objectStoreNames.contains('checklists')){
+        const s=db.createObjectStore('checklists',{keyPath:'id',autoIncrement:true});
         s.createIndex('base','baseNumber',{unique:false});
       }
     };
@@ -622,7 +653,7 @@ const REVIEW_SCHEMA={
 };
 
 /* ---------- OpenAI-compatible (LM Studio, llama.cpp, etc.) ---------- */
-async function callOpenAI(promptText,maxTokens,images){
+async function callOpenAI(promptText,maxTokens,images,schema){
   if(!cfg.localModel) throw new Error('No model name set — open Settings, enter your model (or click “Detect installed models”).');
   const base=cfg.localUrl.replace(/\/+$/,'');
   const url=base+(/\/v1$/.test(base)?'':'/v1')+'/chat/completions';
@@ -633,7 +664,7 @@ async function callOpenAI(promptText,maxTokens,images){
   const baseBody={model:cfg.localModel,temperature:0.2,max_tokens:maxTokens||3500,messages:[{role:'user',content}]};
   // Try structured output, then json_object, then plain — different servers support different things (LM Studio wants json_schema).
   const attempts=[
-    {...baseBody,response_format:{type:'json_schema',json_schema:{name:'submittal_review',strict:false,schema:REVIEW_SCHEMA}}},
+    {...baseBody,response_format:{type:'json_schema',json_schema:{name:'structured_output',strict:false,schema:schema||REVIEW_SCHEMA}}},
     {...baseBody,response_format:{type:'json_object'}},
     baseBody
   ];
@@ -752,6 +783,19 @@ This submittal is a re-submission. Below are the findings from the previous revi
 Prior findings:
 ${priorFindings.map((f,i)=>`${i+1}. [${f.severity}] ${f.category||''}: ${f.description}`).join('\n')}
 `;
+  }
+  // Step-2 checklist (guidance): the requirements distilled from the spec section + related sections
+  if(sub.checklist && Array.isArray(sub.checklist.checklist) && sub.checklist.checklist.length){
+    prompt+=`
+
+--- REVIEWER CHECKLIST (requirements distilled from the spec section${sub.checklist.relatedSections&&sub.checklist.relatedSections.length?' and the sections it references':''}) ---
+Work through this checklist: for each item, verify whether the submittal satisfies or demonstrates it, and raise a finding for anything not met, missing, or unclear. Use it to be exhaustive — do not limit findings to this list if you spot other issues.
+${sub.checklist.checklist.map((it,i)=>`${i+1}. [${it.type||'Other'}] ${it.requirement}${it.specReference?` (spec ${it.specReference})`:''}`).join('\n')}`;
+    if(sub.checklist.relatedSections&&sub.checklist.relatedSections.length){
+      prompt+=`
+
+Related spec sections to keep in mind: ${sub.checklist.relatedSections.map(r=>r.sectionCode+(r.title?(' — '+r.title):'')).join('; ')}`;
+    }
   }
   // Output schema instruction
   prompt+=`
@@ -997,6 +1041,199 @@ async function refreshExtractions(){
 }
 
 /* ===================================================================== */
+/*  STEP 2 — REVIEW CHECKLIST (requirements distilled from the spec)       */
+/*  Captures related/referenced sections, then the model lists every       */
+/*  requirement the submittal must satisfy. Fed into the review as guidance.*/
+/* ===================================================================== */
+const CHECKLIST_SCHEMA={
+  type:'object',
+  properties:{
+    checklist:{type:'array',items:{type:'object',properties:{
+      requirement:{type:'string'},
+      specReference:{type:'string'},
+      type:{type:'string',enum:['Submittal','Product','Performance','Quality','Execution','Other']},
+      specText:{type:'string'}
+    },required:['requirement']}},
+    relatedSections:{type:'array',items:{type:'object',properties:{
+      sectionCode:{type:'string'},title:{type:'string'},why:{type:'string'}
+    },required:['sectionCode']}}
+  },
+  required:['checklist']
+};
+
+/* Find other spec sections referenced inside this section's text (e.g. "Section 03 30 00").
+   Only keeps codes that actually exist in the loaded spec, which filters out false hits. */
+function findRelatedSections(section,spec){
+  if(!spec||!section||!section.text) return [];
+  const re=/\b(\d{2})\s*(\d{2})\s*(\d{2})\b/g; let m; const found=new Set();
+  while((m=re.exec(section.text))) found.add(m[1]+m[2]+m[3]);
+  found.delete(section.code);
+  const out=[];
+  found.forEach(code=>{ if(spec.sections[code]) out.push(spec.sections[code]); });
+  return out.sort((a,b)=>a.code.localeCompare(b.code));
+}
+
+function checklistPrompt(spec,section,related,extraction){
+  const isAnthropic=cfg.provider==='anthropic';
+  const secCap=isAnthropic?80000:30000, relCap=isAnthropic?8000:3000;
+  const relBlock=(related&&related.length)
+    ? related.map(s=>`Related Section ${s.sectionCode} — ${s.title}\n${(s.text||'').slice(0,relCap)}`).join('\n\n')
+    : '(none detected in the section text)';
+  const exBlock=extraction?`\n\n--- WHAT THE SUBMITTAL ACTUALLY CONTAINS (AI-extracted overview, to help you prioritize) ---\n${extraction.overview||''}`:'';
+  return `You are preparing a submittal reviewer's CHECKLIST from a project specification section. `+
+    `Extract every discrete requirement a reviewer must verify the submittal against. Be thorough and specific — one item per requirement.\n\n`+
+    `Cover, where present:\n`+
+    `- SUBMITTAL requirements: what must be submitted (product data, shop drawings, samples, certificates, mix designs, test reports, calculations, qualifications).\n`+
+    `- PRODUCT requirements: materials, manufacturers, basis-of-design products, referenced standards (ASTM/ANSI/etc.), dimensions, colors, finishes.\n`+
+    `- PERFORMANCE / QUALITY requirements: testing, tolerances, certifications, mock-ups, warranties, qualifications.\n`+
+    `- EXECUTION requirements relevant to what is submitted.\n\n`+
+    `For each item, quote the EXACT spec wording it comes from (specText) and its reference (e.g. 1.4.A.2). `+
+    `Also list any RELATED specification sections this section references that a reviewer should also consult.\n\n`+
+    `--- PROJECT SPECIFICATION SECTION ---\nSection ${section.sectionCode} — ${section.title}\n(from "${spec.name}", issued ${spec.issueDate||'n/a'})\n\n${(section.text||'').slice(0,secCap)}\n\n`+
+    `--- RELATED SECTIONS (referenced by the section above) ---\n${relBlock}`+
+    exBlock+
+    `\n\n--- RETURN FORMAT ---\nRespond with ONLY a JSON object in exactly this shape:\n`+
+    `{\n  "checklist": [\n    {"requirement":"the thing to verify","specReference":"e.g. 1.4.A.2","type":"Submittal|Product|Performance|Quality|Execution|Other","specText":"exact verbatim spec wording this comes from"}\n  ],\n  "relatedSections": [\n    {"sectionCode":"e.g. 03 30 00","title":"if known","why":"why a reviewer should consult it"}\n  ]\n}`;
+}
+
+async function buildChecklist(spec,section,related,extraction){
+  const prov=cfg.provider;
+  const prompt=checklistPrompt(spec,section,related,extraction);
+  const maxTok=prov==='anthropic'?cfg.reviewMaxTokens:4000;
+  let result;
+  if(prov==='ollama') result=await callOllama(prompt,maxTok,null);
+  else if(prov==='openai') result=await callOpenAI(prompt,maxTok,null,CHECKLIST_SCHEMA);
+  else result=await callAnthropic([{type:'text',text:prompt}],maxTok);
+  const checklist=Array.isArray(result.checklist)?result.checklist:[];
+  // merge deterministically-detected related sections with any the model named
+  const relMap={};
+  (related||[]).forEach(s=>{relMap[s.sectionCode]={sectionCode:s.sectionCode,title:s.title,why:'Referenced in the section text'};});
+  (Array.isArray(result.relatedSections)?result.relatedSections:[]).forEach(r=>{
+    if(r&&r.sectionCode){const k=String(r.sectionCode).trim();const prev=relMap[k]||{sectionCode:k};relMap[k]={sectionCode:k,title:r.title||prev.title||'',why:r.why||prev.why||''};}
+  });
+  return {checklist,relatedSections:Object.values(relMap)};
+}
+
+async function doChecklist(){
+  if(!CURSUB||!CURSUB.section){toast('Match a spec section first.','err');return false;}
+  if(cfg.provider==='anthropic' && !cfg.key){toast('Add your Anthropic API key in Settings first.','err');switchTab('settings');return false;}
+  if(cfg.provider!=='anthropic' && !cfg.localModel){toast('Set your local model in Settings first.','err');switchTab('settings');return false;}
+  const btn=$('checklistBtn'); btn.disabled=true; $('runReviewBtn').disabled=true;
+  $('checklistProg').classList.remove('hidden'); const bar=$('checklistProg').firstElementChild; bar.style.width='30%';
+  $('checklistStatus').innerHTML='<span class="spinner"></span> Reading spec section + related sections…';
+  const t0=Date.now();
+  try{
+    const related=findRelatedSections(CURSUB.section,SPEC);
+    bar.style.width='55%';
+    $('checklistStatus').innerHTML='<span class="spinner"></span> Distilling requirements checklist…';
+    const cl=await buildChecklist(SPEC,CURSUB.section,related,CURSUB.extraction);
+    bar.style.width='100%';
+    CURSUB.checklist=cl;
+    const rec={baseNumber:CURSUB.parsed.baseNumber||'',fileName:CURSUB.parsed.name,
+      sectionCode:CURSUB.section.sectionCode,sectionTitle:CURSUB.section.title,
+      checklist:cl.checklist,relatedSections:cl.relatedSections,
+      specName:SPEC.name,createdAt:new Date().toISOString()};
+    if(CURSUB.checklistRecordId) rec.id=CURSUB.checklistRecordId;
+    try{ CURSUB.checklistRecordId=await put('checklists',rec); }catch(e){}
+    $('checklistProg').classList.add('hidden'); bar.style.width='0';
+    $('checklistStatus').textContent=`${cl.checklist.length} requirement(s)${cl.relatedSections.length?`, ${cl.relatedSections.length} related section(s)`:''} in ${((Date.now()-t0)/1000).toFixed(1)}s — saved to Checklists; the review uses this.`;
+    renderChecklist(cl,$('checklistResult'),CURSUB.checklistRecordId);
+    toast('Checklist built','ok');
+    return true;
+  }catch(e){
+    $('checklistProg').classList.add('hidden');
+    $('checklistStatus').innerHTML='<span style="color:var(--bad)">Error: '+esc(e.message)+'</span>';
+    toast('Checklist failed: '+e.message,'err');
+    return false;
+  }finally{ btn.disabled=false; $('runReviewBtn').disabled=!(CURSUB&&CURSUB.section); }
+}
+
+const CL_TYPES=['Submittal','Product','Performance','Quality','Execution','Other'];
+function renderChecklist(cl,host,recId){
+  const items=cl.checklist||[], rels=cl.relatedSections||[];
+  const groups={}; items.forEach(it=>{const t=CL_TYPES.includes(it.type)?it.type:'Other';(groups[t]=groups[t]||[]).push(it);});
+  let html=`<div class="card" style="margin-bottom:0">
+    <div class="actionbar" style="background:rgba(163,113,247,.08);border-color:var(--q);color:#d7c4f7">
+      <span style="font-size:16px">✔️</span>
+      <span>${items.length} requirement(s) to verify${rels.length?` · ${rels.length} related section(s)`:''}</span>
+      <span class="spacer" style="flex:1"></span>
+      <button class="btn ghost sm" data-cl-doc="${recId}">Export Word</button>
+      <button class="btn ghost sm" data-cl-md="${recId}" style="margin-left:6px">Export MD</button>
+    </div>`;
+  if(rels.length) html+=`<div style="margin:4px 0 12px;display:flex;gap:6px;flex-wrap:wrap">`+rels.map(r=>`<span class="ref" title="${esc(r.why||'')}">${esc(r.sectionCode)}${r.title?' — '+esc(r.title):''}</span>`).join('')+`</div>`;
+  CL_TYPES.forEach(t=>{ if(!groups[t])return;
+    html+=`<h2 style="font-size:13px;margin:14px 0 8px">${t} <span class="muted">(${groups[t].length})</span></h2>`;
+    html+=groups[t].map(it=>`<div class="finding">
+      <div class="top"><span class="pill q">${esc(it.type||'Other')}</span>${it.specReference?`<span class="ref">spec ${esc(it.specReference)}</span>`:''}</div>
+      <div>${esc(it.requirement||'')}</div>
+      ${it.specText?`<div class="specquote"><div class="sqbody">“${esc(it.specText)}”</div></div>`:''}
+    </div>`).join('');
+  });
+  html+= items.length?'':'<div class="muted">No requirements returned.</div>';
+  html+='</div>';
+  host.innerHTML=html;
+}
+
+/* ---------- checklist export + saved list/view ---------- */
+function checklistToMarkdown(rec){
+  let md=`# Review checklist — ${rec.sectionCode||''} ${rec.sectionTitle||''}\n\n`;
+  if(rec.fileName) md+=`**Submittal:** ${rec.fileName}\n`;
+  if((rec.relatedSections||[]).length) md+=`**Related sections:** ${rec.relatedSections.map(r=>r.sectionCode+(r.title?(' '+r.title):'')).join('; ')}\n`;
+  md+='\n';
+  CL_TYPES.forEach(t=>{const items=(rec.checklist||[]).filter(i=>(CL_TYPES.includes(i.type)?i.type:'Other')===t);if(!items.length)return;
+    md+=`## ${t}\n`;
+    items.forEach(it=>{md+=`- [ ] ${it.requirement||''}${it.specReference?` _(spec ${it.specReference})_`:''}${it.specText?`\n  - “${it.specText.replace(/\s+/g,' ').trim()}”`:''}\n`;});
+    md+='\n';
+  });
+  return md;
+}
+function checklistToDocHtml(rec){
+  let body='';
+  CL_TYPES.forEach(t=>{const items=(rec.checklist||[]).filter(i=>(CL_TYPES.includes(i.type)?i.type:'Other')===t);if(!items.length)return;
+    body+=`<h2>${t} (${items.length})</h2>`;
+    body+=items.map(it=>`<div style="margin:0 0 10px;padding:8px 11px;border:1px solid #ccc;border-left:4px solid #6c3fb5">
+      <p style="margin:0 0 4px"><b>&#9744;</b> ${esc(it.requirement||'')}${it.specReference?` <span style="color:#666">(spec ${esc(it.specReference)})</span>`:''}</p>
+      ${it.specText?`<p style="margin:5px 0 0;padding:6px 10px;border-left:3px solid #2d7dd2;background:#eef4fb;font-style:italic;color:#333">&#8220;${esc(it.specText)}&#8221;</p>`:''}
+    </div>`).join('');
+  });
+  const rel=(rec.relatedSections||[]).length?`<p><b>Related sections:</b> ${esc(rec.relatedSections.map(r=>r.sectionCode+(r.title?(' '+r.title):'')).join('; '))}</p>`:'';
+  return `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="utf-8">
+<title>Review checklist ${esc(rec.sectionCode||'')}</title>
+<style>body{font-family:Calibri,Arial,sans-serif;font-size:11pt;color:#1a1a1a}h1{font-size:17pt;margin:0 0 6px}h2{font-size:13pt;border-bottom:1px solid #ccc;padding-bottom:3px;margin:18px 0 8px}</style></head><body>
+<h1>Review checklist &#8212; ${esc(rec.sectionCode||'')} ${esc(rec.sectionTitle||'')}</h1>
+${rec.fileName?`<p style="color:#555">Submittal: ${esc(rec.fileName)}</p>`:''}
+${rel}
+${body||'<p>No items.</p>'}
+</body></html>`;
+}
+async function getChecklist(id){const all=await getAll('checklists');return all.find(x=>x.id===id);}
+async function exportChecklistDoc(id){const r=await getChecklist(id);if(r)download((r.baseNumber||'submittal')+'-checklist.doc',checklistToDocHtml(r),'application/msword');}
+async function exportChecklistMd(id){const r=await getChecklist(id);if(r)download((r.baseNumber||'submittal')+'-checklist.md',checklistToMarkdown(r),'text/markdown');}
+async function viewChecklist(id){const r=await getChecklist(id);if(!r)return;renderChecklist({checklist:r.checklist,relatedSections:r.relatedSections},$('checklistViewHost'),r.id);$('checklistViewHost').scrollIntoView({behavior:'smooth',block:'start'});}
+async function refreshChecklists(){
+  const all=await getAll('checklists');
+  const host=$('checklistList');
+  if(!all.length){host.innerHTML='<div class="empty">No checklists yet. Build one in Step 2 on the Review tab.</div>';$('checklistViewHost').innerHTML='';return;}
+  const q=($('checklistSearch').value||'').toLowerCase();
+  all.sort((a,b)=>(b.createdAt||'').localeCompare(a.createdAt||''));
+  let any=false;
+  let out='<table><thead><tr><th>Section / Submittal</th><th>Items</th><th>Related</th><th>Built</th><th></th></tr></thead><tbody>';
+  for(const r of all){
+    const blob=((r.sectionCode||'')+' '+(r.sectionTitle||'')+' '+(r.fileName||'')+' '+(r.baseNumber||'')).toLowerCase();
+    if(q&&!blob.includes(q)) continue; any=true;
+    out+=`<tr>
+      <td><b>${esc(r.sectionCode||'')}</b> ${esc(r.sectionTitle||'')}<div class="muted" style="font-size:11px">${esc(r.fileName||'')}</div></td>
+      <td>${(r.checklist||[]).length}</td>
+      <td class="muted">${(r.relatedSections||[]).length}</td>
+      <td class="muted">${esc(new Date(r.createdAt).toLocaleString())}</td>
+      <td style="white-space:nowrap"><a class="link" data-viewcl="${r.id}">View</a> · <a class="link" data-cl-doc="${r.id}">Word</a> · <a class="link" data-cl-md="${r.id}">MD</a> · <a class="link" data-delcl="${r.id}">Delete</a></td>
+    </tr>`;
+  }
+  out+='</tbody></table>';
+  host.innerHTML=any?out:'<div class="empty">No match.</div>';
+}
+
+/* ===================================================================== */
 /*  SPEC INGEST                                                            */
 /* ===================================================================== */
 async function ingestSpec(file){
@@ -1131,11 +1368,15 @@ function showParsedSubmittal(file){
   CURSUB={file,parsed};
   $('subParsed').classList.remove('hidden');
   $('reviewResult').innerHTML='';
-  // reset Step 1 extraction state for the new submittal
+  // reset Step 1 extraction + Step 2 checklist state for the new submittal
   CURSUB.extraction=null;
   CURSUB.extractionRecordId=null;
+  CURSUB.checklist=null;
+  CURSUB.checklistRecordId=null;
   $('extractResult').innerHTML='';
   $('extractStatus').textContent='';
+  $('checklistResult').innerHTML='';
+  $('checklistStatus').textContent='';
   $('visionMode').value=cfg.visionMode;
   $('maxTokPage').value=cfg.maxTokensPage;
   viewerLoad(file,file.name); // show the PDF in the side panel right away
@@ -1197,6 +1438,13 @@ async function runReview(){
       if(!ok){ btn.disabled=false; return; }
       btn.disabled=true;
     }
+    // Step 2 — make sure the requirements checklist is built; the review uses it as guidance.
+    if(!CURSUB.checklist){
+      $('reviewStatus').innerHTML='<span class="spinner"></span> Building requirements checklist first…';
+      const ok=await doChecklist();
+      if(!ok){ btn.disabled=false; return; }
+      btn.disabled=true;
+    }
     $('reviewProg').classList.remove('hidden');
     const bar=$('reviewProg').firstElementChild; bar.style.width='35%';
     $('reviewStatus').innerHTML='<span class="spinner"></span> Building request…';
@@ -1221,6 +1469,7 @@ async function runReview(){
       extractionOverview:CURSUB.extraction?CURSUB.extraction.overview:'',
       extractionPages:CURSUB.extraction?CURSUB.extraction.pages.length:0,
       extractionId:CURSUB.extractionRecordId||null,
+      checklistId:CURSUB.checklistRecordId||null,
       pdfBlob:CURSUB.file // stored so the Review Log can reopen it in the viewer (a File is a Blob)
     };
     const id=await put('reviews',rec); rec.id=id;
@@ -1484,6 +1733,7 @@ function switchTab(name){
   applyWide(); // full-width only while the split review tab is showing
   if(name==='log') refreshLog();
   if(name==='extractions') refreshExtractions();
+  if(name==='checklists') refreshChecklists();
 }
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>switchTab(b.dataset.tab));
 document.body.addEventListener('click',e=>{
@@ -1498,6 +1748,10 @@ document.body.addEventListener('click',e=>{
   const xm=e.target.closest('[data-ext-md]'); if(xm){ exportExtractionMd(+xm.dataset.extMd); return; }
   const ve=e.target.closest('[data-viewext]'); if(ve){ viewExtraction(+ve.dataset.viewext); return; }
   const de=e.target.closest('[data-delext]'); if(de){ if(confirm('Delete this saved extraction?')) del('extractions',+de.dataset.delext).then(refreshExtractions); return; }
+  const cd=e.target.closest('[data-cl-doc]'); if(cd){ exportChecklistDoc(+cd.dataset.clDoc); return; }
+  const cm=e.target.closest('[data-cl-md]'); if(cm){ exportChecklistMd(+cm.dataset.clMd); return; }
+  const vc=e.target.closest('[data-viewcl]'); if(vc){ viewChecklist(+vc.dataset.viewcl); return; }
+  const dc=e.target.closest('[data-delcl]'); if(dc){ if(confirm('Delete this saved checklist?')) del('checklists',+dc.dataset.delcl).then(refreshChecklists); return; }
   const lo=e.target.closest('[data-locate]'); if(lo){const [rid,fi]=lo.dataset.locate.split(':');openSpecLocate(+rid,+fi);return;}
   const fp=e.target.closest('[data-finding-page]'); if(fp){
     const pg=parseInt(fp.dataset.findingPage,10);
@@ -1523,12 +1777,13 @@ wireDrop('subDrop','subFile',showParsedSubmittal);
 
 $('runReviewBtn').onclick=runReview;
 $('extractBtn').onclick=doExtract;
+$('checklistBtn').onclick=doChecklist;
 $('specModalClose').onclick=closeSpecModal;
 $('specModal').addEventListener('click',e=>{if(e.target.id==='specModal')closeSpecModal();}); // click backdrop to close
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('specModal').classList.contains('hidden'))closeSpecModal();});
 $('visionMode').onchange=()=>{cfg.visionMode=$('visionMode').value;};
 $('maxTokPage').onchange=()=>{const v=parseInt($('maxTokPage').value,10);if(v>0)cfg.maxTokensPage=v;};
-$('clearSubBtn').onclick=()=>{CURSUB=null;$('subParsed').classList.add('hidden');$('reviewResult').innerHTML='';$('extractResult').innerHTML='';$('extractStatus').textContent='';$('reviewStatus').textContent='';$('subFile').value='';viewerClear();};
+$('clearSubBtn').onclick=()=>{CURSUB=null;$('subParsed').classList.add('hidden');$('reviewResult').innerHTML='';$('extractResult').innerHTML='';$('extractStatus').textContent='';$('checklistResult').innerHTML='';$('checklistStatus').textContent='';$('reviewStatus').textContent='';$('subFile').value='';viewerClear();};
 /* pdf viewer controls */
 $('pdfPrev').onclick=()=>viewerGoto(VIEWER.page-1);
 $('pdfNext').onclick=()=>viewerGoto(VIEWER.page+1);
@@ -1540,6 +1795,7 @@ let _rzTimer; window.addEventListener('resize',()=>{clearTimeout(_rzTimer);_rzTi
 $('secSearch').oninput=renderSectionList;
 $('logSearch').oninput=refreshLog;
 $('extractSearch').oninput=refreshExtractions;
+$('checklistSearch').oninput=refreshChecklists;
 $('exportAllBtn').onclick=exportAllCsv;
 
 /* settings */
