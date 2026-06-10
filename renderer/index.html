@@ -385,7 +385,31 @@
     </div>
   </div>
   <div class="card">
-    <h2>Review prompt template</h2>
+    <h2>Step 1 — Extraction prompts</h2>
+    <div class="desc">Used while the submittal PDF is read page-by-page (text + vision). The page number, image note, extracted text layer, and per-page descriptions are added automatically around these — edit only the wording.</div>
+
+    <label style="font-size:12.5px;color:var(--text)">Page describer — system prompt</label>
+    <textarea id="pageSystemTpl" style="width:100%;min-height:60px;margin-top:5px;background:var(--bg);border:1px solid var(--line);border-radius:7px;color:var(--text);padding:11px;font-size:12.5px;font-family:Consolas,monospace"></textarea>
+
+    <label style="font-size:12.5px;color:var(--text);display:block;margin-top:12px">Page describer — instruction</label>
+    <textarea id="pagePromptTpl" style="width:100%;min-height:120px;margin-top:5px;background:var(--bg);border:1px solid var(--line);border-radius:7px;color:var(--text);padding:11px;font-size:12.5px;font-family:Consolas,monospace"></textarea>
+
+    <label style="font-size:12.5px;color:var(--text);display:block;margin-top:12px">Overview synthesis — system prompt</label>
+    <textarea id="synthSystemTpl" style="width:100%;min-height:60px;margin-top:5px;background:var(--bg);border:1px solid var(--line);border-radius:7px;color:var(--text);padding:11px;font-size:12.5px;font-family:Consolas,monospace"></textarea>
+
+    <label style="font-size:12.5px;color:var(--text);display:block;margin-top:12px">Overview synthesis — instruction</label>
+    <textarea id="synthPromptTpl" style="width:100%;min-height:100px;margin-top:5px;background:var(--bg);border:1px solid var(--line);border-radius:7px;color:var(--text);padding:11px;font-size:12.5px;font-family:Consolas,monospace"></textarea>
+
+    <div style="margin-top:10px"><button class="btn ghost sm" id="resetStep1Prompts">Reset to default</button></div>
+  </div>
+  <div class="card">
+    <h2>Step 2 — Checklist prompt</h2>
+    <div class="desc">Distills the requirements checklist from the spec section. The spec section text, related sections, submittal overview, and return-format JSON are added automatically after this — edit only the wording.</div>
+    <textarea id="checklistPromptTpl" style="width:100%;min-height:180px;background:var(--bg);border:1px solid var(--line);border-radius:7px;color:var(--text);padding:11px;font-size:12.5px;font-family:Consolas,monospace"></textarea>
+    <div style="margin-top:10px"><button class="btn ghost sm" id="resetChecklistPrompt">Reset to default</button></div>
+  </div>
+  <div class="card">
+    <h2>Step 3 — Review prompt template</h2>
     <div class="desc">Discipline-neutral base prompt. Edit if your firm uses specific verbiage. <code>{SPEC}</code> and <code>{SUBMITTAL}</code> are placeholders.</div>
     <textarea id="promptTpl" style="width:100%;min-height:140px;background:var(--bg);border:1px solid var(--line);border-radius:7px;color:var(--text);padding:11px;font-size:12.5px;font-family:Consolas,monospace"></textarea>
     <div style="margin-top:10px"><button class="btn ghost sm" id="resetPrompt">Reset to default</button></div>
@@ -431,6 +455,30 @@ Tag every finding with a severity:
 Then give an overall recommended action using standard submittal verbiage:
 "Approved", "Approved as Noted", "Revise and Resubmit", or "Rejected".`;
 
+/* ---- Step 1 (page-by-page extraction) prompts — editable in Settings.
+   The page number, image note, extracted text layer, and per-page descriptions
+   are added by the code around these; edit only the instruction wording here. ---- */
+const DEFAULT_PAGE_SYSTEM="You are a meticulous document analyst. You describe a single page of a PDF in clear, factual detail so a reader who cannot see the page understands exactly what is on it.";
+const DEFAULT_PAGE_PROMPT=
+`Describe this page in detail. Cover: what kind of page it is (form, letter, email, photograph, color chart, drawing, spec sheet, etc.), its purpose, all meaningful text and data, any tables, stamps, signatures, checkboxes, callouts/annotations, photos, logos, and notable visual elements. Quote key identifiers (names, dates, numbers, codes) verbatim. Start with a one-line title for the page, then the details.`;
+const DEFAULT_SYNTH_SYSTEM="You are a document analyst writing a concise executive overview of a multi-page PDF based on per-page descriptions.";
+const DEFAULT_SYNTH_PROMPT=
+`Write a short overview (4-8 sentences) explaining: what the whole document is, its purpose, who the parties are, and what it collectively establishes. Do not repeat every page; synthesize.`;
+
+/* ---- Step 2 (review checklist) prompt — editable in Settings.
+   The spec section text, related sections, submittal overview, and return-format
+   JSON are appended by the code; edit only the instruction wording here. ---- */
+const DEFAULT_CHECKLIST_PROMPT=
+`You are preparing a submittal reviewer's CHECKLIST from a project specification section. Extract every discrete requirement a reviewer must verify the submittal against. Be thorough and specific — one item per requirement.
+
+Cover, where present:
+- SUBMITTAL requirements: what must be submitted (product data, shop drawings, samples, certificates, mix designs, test reports, calculations, qualifications).
+- PRODUCT requirements: materials, manufacturers, basis-of-design products, referenced standards (ASTM/ANSI/etc.), dimensions, colors, finishes.
+- PERFORMANCE / QUALITY requirements: testing, tolerances, certifications, mock-ups, warranties, qualifications.
+- EXECUTION requirements relevant to what is submitted.
+
+For each item, quote the EXACT spec wording it comes from (specText) and its reference (e.g. 1.4.A.2). Also list any RELATED specification sections this section references that a reviewer should also consult.`;
+
 /* ---------- state ---------- */
 let DB=null, SPEC=null /*current spec version*/, CURSUB=null /*parsed submittal*/;
 const $=id=>document.getElementById(id);
@@ -465,6 +513,18 @@ const cfg={
   // max output tokens per page during Step 1 extraction (raise if descriptions get cut off)
   get maxTokensPage(){return parseInt(localStorage.getItem('sr_maxtokpage')||'2000',10)},
   set maxTokensPage(v){localStorage.setItem('sr_maxtokpage',String(v))},
+  // Step 1 — page-by-page extraction prompts (see DEFAULT_PAGE_* / DEFAULT_SYNTH_*)
+  get pageSystem(){return localStorage.getItem('sr_pagesystem')||DEFAULT_PAGE_SYSTEM},
+  set pageSystem(v){localStorage.setItem('sr_pagesystem',v)},
+  get pagePrompt(){return localStorage.getItem('sr_pageprompt')||DEFAULT_PAGE_PROMPT},
+  set pagePrompt(v){localStorage.setItem('sr_pageprompt',v)},
+  get synthSystem(){return localStorage.getItem('sr_synthsystem')||DEFAULT_SYNTH_SYSTEM},
+  set synthSystem(v){localStorage.setItem('sr_synthsystem',v)},
+  get synthPromptTpl(){return localStorage.getItem('sr_synthprompt')||DEFAULT_SYNTH_PROMPT},
+  set synthPromptTpl(v){localStorage.setItem('sr_synthprompt',v)},
+  // Step 2 — review checklist prompt (see DEFAULT_CHECKLIST_PROMPT)
+  get checklistPromptTpl(){return localStorage.getItem('sr_checklistprompt')||DEFAULT_CHECKLIST_PROMPT},
+  set checklistPromptTpl(v){localStorage.setItem('sr_checklistprompt',v)},
 };
 // how many submittal pages to rasterize when sending images (cost/perf cap)
 const IMG_MAX_PAGES=30, IMG_SCALE=1.6, IMG_QUALITY=0.72;
@@ -821,24 +881,22 @@ Respond with ONLY a JSON object, no prose outside it, in exactly this shape:
 /*  Reads each page (text + vision) → per-page description → overview.     */
 /*  The result becomes the submittal content that Step 2's review reads.   */
 /* ===================================================================== */
-const PAGE_SYSTEM="You are a meticulous document analyst. You describe a single page of a PDF in clear, factual detail so a reader who cannot see the page understands exactly what is on it.";
+/* PAGE_SYSTEM / SYNTH_SYSTEM and the instruction wording below are user-editable in
+   Settings (cfg.pageSystem / cfg.pagePrompt / cfg.synthSystem / cfg.synthPromptTpl).
+   The scaffolding around them (page number, image note, text layer, descriptions) stays here. */
 function pageUserPrompt(p,hasImage){
   const textBlock=(p.text||'').trim()||'(no extractable text — likely a scanned image or photo)';
   const imgNote=hasImage
     ?'An image of the page is attached. Use it as the primary source of truth, especially for photos, charts, stamps, handwriting, logos, and layout.\n\n'
     :'No image is attached; work from the extracted text layer below.\n\n';
   return `This is page ${p.number} of a PDF.\n\n${imgNote}`+
-    'Describe this page in detail. Cover: what kind of page it is (form, letter, email, photograph, color chart, drawing, spec sheet, etc.), '+
-    'its purpose, all meaningful text and data, any tables, stamps, signatures, checkboxes, callouts/annotations, photos, logos, and notable visual elements. '+
-    'Quote key identifiers (names, dates, numbers, codes) verbatim. Start with a one-line title for the page, then the details.\n\n'+
-    `--- Extracted text layer ---\n${textBlock}`;
+    cfg.pagePrompt+
+    `\n\n--- Extracted text layer ---\n${textBlock}`;
 }
-const SYNTH_SYSTEM="You are a document analyst writing a concise executive overview of a multi-page PDF based on per-page descriptions.";
 function synthPrompt(title,descriptions){
   return `The following are per-page descriptions of a ${descriptions.length}-page PDF named '${title}'.\n\n`+
-    'Write a short overview (4-8 sentences) explaining: what the whole document is, its purpose, who the parties are, '+
-    'and what it collectively establishes. Do not repeat every page; synthesize.\n\n'+
-    `--- Per-page descriptions ---\n${descriptions.join('\n\n')}`;
+    cfg.synthPromptTpl+
+    `\n\n--- Per-page descriptions ---\n${descriptions.join('\n\n')}`;
 }
 /* auto: vision for scanned / low-text pages (cheaper; text-rich pages describe from text). */
 function shouldUseVisionPage(text,mode,lowText=120){
@@ -918,13 +976,13 @@ async function extractSubmittal(file,visionMode,maxTokens,onProgress){
     const img=wantVision?imgByPage[i]:null; // image only exists for pages within the rasterize cap
     const p={number:i,text,usedVision:!!img,description:'',error:''};
     if(onProgress) onProgress(i,numPages,!!img,'page');
-    try{ p.description=await llmText(PAGE_SYSTEM,pageUserPrompt(p,!!img),img,maxTokens); }
+    try{ p.description=await llmText(cfg.pageSystem,pageUserPrompt(p,!!img),img,maxTokens); }
     catch(e){ p.error=e.message; p.description='_(Failed to describe page '+i+': '+e.message+')_'; }
     pages.push(p);
   }
   if(onProgress) onProgress(numPages,numPages,false,'synth');
   let overview='';
-  try{ overview=await llmText(SYNTH_SYSTEM,synthPrompt(file.name,pages.map(p=>`Page ${p.number}: ${p.description}`)),null,Math.max(maxTokens,1500)); }
+  try{ overview=await llmText(cfg.synthSystem,synthPrompt(file.name,pages.map(p=>`Page ${p.number}: ${p.description}`)),null,Math.max(maxTokens,1500)); }
   catch(e){ overview='_(Failed to synthesize overview: '+e.message+')_'; }
   return {pages,overview,numPages,visionMode};
 }
@@ -1080,15 +1138,8 @@ function checklistPrompt(spec,section,related,extraction){
     ? related.map(s=>`Related Section ${s.sectionCode} — ${s.title}\n${(s.text||'').slice(0,relCap)}`).join('\n\n')
     : '(none detected in the section text)';
   const exBlock=extraction?`\n\n--- WHAT THE SUBMITTAL ACTUALLY CONTAINS (AI-extracted overview, to help you prioritize) ---\n${extraction.overview||''}`:'';
-  return `You are preparing a submittal reviewer's CHECKLIST from a project specification section. `+
-    `Extract every discrete requirement a reviewer must verify the submittal against. Be thorough and specific — one item per requirement.\n\n`+
-    `Cover, where present:\n`+
-    `- SUBMITTAL requirements: what must be submitted (product data, shop drawings, samples, certificates, mix designs, test reports, calculations, qualifications).\n`+
-    `- PRODUCT requirements: materials, manufacturers, basis-of-design products, referenced standards (ASTM/ANSI/etc.), dimensions, colors, finishes.\n`+
-    `- PERFORMANCE / QUALITY requirements: testing, tolerances, certifications, mock-ups, warranties, qualifications.\n`+
-    `- EXECUTION requirements relevant to what is submitted.\n\n`+
-    `For each item, quote the EXACT spec wording it comes from (specText) and its reference (e.g. 1.4.A.2). `+
-    `Also list any RELATED specification sections this section references that a reviewer should also consult.\n\n`+
+  // Instruction wording is user-editable in Settings (cfg.checklistPromptTpl); the spec/related/return-format data is appended here.
+  return cfg.checklistPromptTpl+`\n\n`+
     `--- PROJECT SPECIFICATION SECTION ---\nSection ${section.sectionCode} — ${section.title}\n(from "${spec.name}", issued ${spec.issueDate||'n/a'})\n\n${(section.text||'').slice(0,secCap)}\n\n`+
     `--- RELATED SECTIONS (referenced by the section above) ---\n${relBlock}`+
     exBlock+
@@ -1853,6 +1904,11 @@ $('saveSettings').onclick=()=>{
   cfg.pdfLimit=parseFloat($('pdfLimit').value)||20;
   cfg.reviewMaxTokens=parseInt($('reviewMaxTokens').value,10)||16000;
   cfg.prompt=$('promptTpl').value;
+  cfg.pageSystem=$('pageSystemTpl').value;
+  cfg.pagePrompt=$('pagePromptTpl').value;
+  cfg.synthSystem=$('synthSystemTpl').value;
+  cfg.synthPromptTpl=$('synthPromptTpl').value;
+  cfg.checklistPromptTpl=$('checklistPromptTpl').value;
   cfg.localUrl=$('localUrl').value.trim()||$('localUrl').placeholder;
   cfg.localModel=$('localModel').value.trim();
   cfg.numCtx=parseInt($('numCtx').value,10)||32768;
@@ -1861,6 +1917,13 @@ $('saveSettings').onclick=()=>{
   $('settingsStatus').textContent='Saved.';toast('Settings saved','ok');
 };
 $('resetPrompt').onclick=()=>{$('promptTpl').value=DEFAULT_PROMPT;cfg.prompt=DEFAULT_PROMPT;};
+$('resetStep1Prompts').onclick=()=>{
+  $('pageSystemTpl').value=DEFAULT_PAGE_SYSTEM;cfg.pageSystem=DEFAULT_PAGE_SYSTEM;
+  $('pagePromptTpl').value=DEFAULT_PAGE_PROMPT;cfg.pagePrompt=DEFAULT_PAGE_PROMPT;
+  $('synthSystemTpl').value=DEFAULT_SYNTH_SYSTEM;cfg.synthSystem=DEFAULT_SYNTH_SYSTEM;
+  $('synthPromptTpl').value=DEFAULT_SYNTH_PROMPT;cfg.synthPromptTpl=DEFAULT_SYNTH_PROMPT;
+};
+$('resetChecklistPrompt').onclick=()=>{$('checklistPromptTpl').value=DEFAULT_CHECKLIST_PROMPT;cfg.checklistPromptTpl=DEFAULT_CHECKLIST_PROMPT;};
 $('testKey').onclick=async()=>{
   const p=$('provider').value;
   $('settingsStatus').innerHTML='<span class="spinner"></span> Testing…';
@@ -1900,6 +1963,11 @@ $('wipeData').onclick=async()=>{if(!confirm('Erase ALL specs and reviews from th
   $('visionMode').value=cfg.visionMode;
   $('maxTokPage').value=cfg.maxTokensPage;
   $('promptTpl').value=cfg.prompt;
+  $('pageSystemTpl').value=cfg.pageSystem;
+  $('pagePromptTpl').value=cfg.pagePrompt;
+  $('synthSystemTpl').value=cfg.synthSystem;
+  $('synthPromptTpl').value=cfg.synthPromptTpl;
+  $('checklistPromptTpl').value=cfg.checklistPromptTpl;
   applyProviderUI();
   DB=await openDB();
   await refreshSpecUI();
