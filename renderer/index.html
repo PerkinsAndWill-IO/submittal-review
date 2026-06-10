@@ -92,6 +92,46 @@
   a.link{color:var(--accent);cursor:pointer;text-decoration:none}
   a.link:hover{text-decoration:underline}
   .warnbox{background:rgba(210,153,34,.1);border:1px solid var(--warn);color:#e8c97a;padding:10px 13px;border-radius:8px;font-size:12.5px;margin-bottom:14px}
+  /* ---- side-by-side review layout + PDF viewer ---- */
+  main.wide{max-width:none}
+  #tab-review.split.active{display:grid;grid-template-columns:minmax(0,1fr) minmax(380px,46%);gap:18px;align-items:start}
+  #tab-review.split .reviewcol{min-width:0}
+  .finding{cursor:default}
+  #tab-review.split .finding[data-finding-page]{cursor:pointer}
+  #tab-review.split .finding[data-finding-page]:hover{border-color:var(--accent)}
+  .finding.activefind{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+  .finding .pg{font-size:11px;color:var(--accent);background:rgba(74,158,255,.12);border:1px solid var(--accent);padding:1px 7px;border-radius:5px;cursor:pointer}
+  #pdfPanel{position:sticky;top:78px;display:flex;flex-direction:column;height:calc(100vh - 100px);background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+  #pdfPanel.hidden{display:none!important}
+  .pdfbar{display:flex;align-items:center;gap:8px;padding:8px 11px;border-bottom:1px solid var(--line);background:var(--panel2);flex-wrap:wrap}
+  .pdfbar .nav{display:flex;align-items:center;gap:6px}
+  .pdfbar input.pageinp{width:48px;text-align:center;padding:4px 6px;font-size:12px}
+  .pdfbar .pgcount{font-size:12px;color:var(--dim)}
+  .pdfbar .spacer{flex:1}
+  .pdfbar .fname{font-size:11.5px;color:var(--dim);max-width:230px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .iconbtn{background:transparent;border:1px solid var(--line);color:var(--text);border-radius:6px;padding:4px 9px;cursor:pointer;font-size:13px;line-height:1}
+  .iconbtn:hover{border-color:var(--accent);background:var(--panel)}
+  .iconbtn:disabled{opacity:.4;cursor:not-allowed}
+  /* segmented doc toggle (Submittal | Spec) */
+  .pdfbar .doctoggle{display:flex;gap:0;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+  .pdfbar .doctoggle .iconbtn{border:0;border-radius:0;padding:4px 10px;font-size:12px}
+  .pdfbar .doctoggle .iconbtn+ .iconbtn{border-left:1px solid var(--line)}
+  .pdfbar .doctoggle .iconbtn.docactive{background:var(--accent);color:#fff}
+  .pdfbar .doctoggle .iconbtn.docactive:hover{background:var(--accent)}
+  #pdfScroll{flex:1;overflow:auto;background:#0b0e12;text-align:center;padding:14px}
+  #pdfScroll canvas{max-width:100%;height:auto;box-shadow:0 2px 14px rgba(0,0,0,.5);background:#fff}
+  .pdfempty{color:var(--dim);padding:40px 20px;text-align:center;font-size:13px}
+  /* ---- cited spec text under a finding + "view in spec" modal ---- */
+  .specquote{margin-top:9px;border-left:3px solid var(--accent);background:rgba(74,158,255,.06);padding:7px 11px;border-radius:0 6px 6px 0}
+  .specquote .sqhead{font-size:11px;color:var(--accent);font-weight:600;margin-bottom:3px}
+  .specquote .sqbody{font-size:12.5px;color:#c9d6e2;font-style:italic;line-height:1.55}
+  .modal{position:fixed;inset:0;background:rgba(0,0,0,.62);z-index:200;display:flex;align-items:center;justify-content:center;padding:30px}
+  .modal.hidden{display:none!important}
+  .modalcard{background:var(--panel);border:1px solid var(--line);border-radius:12px;max-width:880px;width:100%;max-height:86vh;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 12px 48px rgba(0,0,0,.55)}
+  .modalhead{display:flex;align-items:center;gap:10px;padding:13px 18px;border-bottom:1px solid var(--line);background:var(--panel2);font-weight:600;font-size:14px}
+  .modalbody{padding:18px;overflow:auto}
+  .specfull{white-space:pre-wrap;font-size:12.5px;color:var(--dim);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:14px;line-height:1.65}
+  .specfull mark{background:rgba(74,158,255,.34);color:var(--text);padding:1px 2px;border-radius:3px}
 </style>
 </head>
 <body>
@@ -104,6 +144,8 @@
 <nav>
   <button data-tab="review" class="active">Review</button>
   <button data-tab="log">Review Log</button>
+  <button data-tab="extractions">Extractions</button>
+  <button data-tab="checklists">Checklists</button>
   <button data-tab="spec">Project Spec</button>
   <button data-tab="settings">Settings</button>
 </nav>
@@ -111,12 +153,13 @@
 
 <!-- ============ REVIEW TAB ============ -->
 <section class="tab active" id="tab-review">
+ <div class="reviewcol">
   <div class="card" id="needSpecWarn">
     <div class="warnbox" style="margin:0">No project spec is loaded yet. Go to <a class="link" data-goto="spec">Project Spec</a> and load the Project Manual PDF first — reviews match a submittal to its spec section automatically.</div>
   </div>
   <div class="card">
     <h2>Review a submittal</h2>
-    <div class="desc">Drop a submittal PDF. The filename's MasterFormat code is parsed to auto-match the spec section. Resubmittals are detected automatically and checked against the prior review.</div>
+    <div class="desc">Drop a submittal PDF. The filename's MasterFormat code is parsed to auto-match the spec section. <b>Step 1</b> reads the PDF page-by-page (text + vision) and writes a description; <b>Step 2</b> distills a requirements checklist from the spec section and the sections it references; <b>Step 3</b> reviews the submittal against the spec, guided by that checklist. Resubmittals are detected automatically and checked against the prior review.</div>
     <div class="drop" id="subDrop">
       <div class="big">Drop submittal PDF here</div>
       <div class="muted">or click to choose · e.g. <code>042200.002-02 - PD - Concrete Unit Masonry.pdf</code></div>
@@ -125,15 +168,83 @@
     <div id="subParsed" class="hidden" style="margin-top:16px">
       <div class="meta-grid" id="subMeta"></div>
       <div id="matchInfo"></div>
-      <div style="margin-top:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-        <button class="btn" id="runReviewBtn">Run AI review</button>
-        <button class="btn ghost sm" id="clearSubBtn">Clear</button>
-        <span class="statusline" id="reviewStatus"></span>
+
+      <!-- Step 1 — Extract submittal info (page-by-page describer) -->
+      <div style="margin-top:18px;padding-top:16px;border-top:1px solid var(--line)">
+        <label style="font-size:13px;color:var(--text)">Step 1 — Extract submittal info</label>
+        <div class="muted" style="margin:2px 0 10px">Reads every page and writes a description (image-only pages — photos, charts, scanned drawings — are read with vision). The review in Step 2 runs against this extracted info.</div>
+        <div class="row" style="align-items:flex-end">
+          <div style="flex:0 0 240px;min-width:200px">
+            <label>Vision mode</label>
+            <select id="visionMode">
+              <option value="auto">Auto — vision only for low-text / scanned pages</option>
+              <option value="always">Always — send every page as an image</option>
+              <option value="never">Never — text only</option>
+            </select>
+          </div>
+          <div style="flex:0 0 140px;min-width:120px">
+            <label>Max tokens / page</label>
+            <input type="text" id="maxTokPage" value="2000">
+          </div>
+          <div style="flex:0">
+            <button class="btn ghost" id="extractBtn">Extract info</button>
+          </div>
+          <div style="flex:1;min-width:160px"><span class="statusline" id="extractStatus"></span></div>
+        </div>
+        <div class="muted" style="margin-top:6px">If page descriptions get cut off mid-sentence, raise this (e.g. 3000). Larger = more complete but slower.</div>
+        <div class="progress hidden" id="extractProg"><div></div></div>
       </div>
-      <div class="progress hidden" id="reviewProg"><div></div></div>
+      <div id="extractResult" style="margin-top:14px"></div>
+
+      <!-- Step 2 — Build review checklist -->
+      <div style="margin-top:18px;padding-top:16px;border-top:1px solid var(--line)">
+        <label style="font-size:13px;color:var(--text)">Step 2 — Build review checklist</label>
+        <div class="muted" style="margin:2px 0 10px">Reads the matched spec section <b>and the related sections it references</b>, then distills the requirements the submittal must satisfy — the checklist the review compares against.</div>
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+          <button class="btn ghost" id="checklistBtn">Build checklist</button>
+          <span class="statusline" id="checklistStatus"></span>
+        </div>
+        <div class="progress hidden" id="checklistProg"><div></div></div>
+      </div>
+      <div id="checklistResult" style="margin-top:14px"></div>
+
+      <!-- Step 3 — Review against the spec -->
+      <div style="margin-top:18px;padding-top:16px;border-top:1px solid var(--line)">
+        <label style="font-size:13px;color:var(--text)">Step 3 — Review against the spec</label>
+        <div style="margin-top:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+          <button class="btn" id="runReviewBtn">Run AI review</button>
+          <button class="btn ghost sm" id="clearSubBtn">Clear</button>
+          <span class="statusline" id="reviewStatus"></span>
+        </div>
+        <div class="muted" style="margin-top:6px">If you haven't run Steps 1–2 yet, the review runs them first (extract → checklist), then reviews.</div>
+        <div class="progress hidden" id="reviewProg"><div></div></div>
+      </div>
     </div>
   </div>
   <div id="reviewResult"></div>
+ </div>
+ <div id="pdfPanel" class="hidden">
+   <div class="pdfbar">
+     <div class="nav">
+       <button class="iconbtn" id="pdfPrev" title="Previous page">‹</button>
+       <input type="text" class="pageinp" id="pdfPageInp" value="1">
+       <span class="pgcount" id="pdfPgCount">/ 0</span>
+       <button class="iconbtn" id="pdfNext" title="Next page">›</button>
+     </div>
+     <div class="nav">
+       <button class="iconbtn" id="pdfZoomOut" title="Zoom out">−</button>
+       <button class="iconbtn" id="pdfZoomIn" title="Zoom in">+</button>
+       <button class="iconbtn" id="pdfFit" title="Fit width">Fit</button>
+     </div>
+     <div class="doctoggle" id="pdfDocToggle" style="display:none">
+       <button class="iconbtn" id="pdfDocSub" title="View the submittal">Submittal</button>
+       <button class="iconbtn" id="pdfDocSpec" title="View the spec document">Spec</button>
+     </div>
+     <span class="spacer"></span>
+     <span class="fname" id="pdfFname"></span>
+   </div>
+   <div id="pdfScroll"><div class="pdfempty" id="pdfEmpty">No document loaded.</div><canvas id="pdfCanvas" class="hidden"></canvas></div>
+ </div>
 </section>
 
 <!-- ============ LOG TAB ============ -->
@@ -149,6 +260,32 @@
     </div>
     <div id="logBody"></div>
   </div>
+</section>
+
+<!-- ============ EXTRACTIONS TAB ============ -->
+<section class="tab" id="tab-extractions">
+  <div class="card">
+    <h2>Extracted submittals</h2>
+    <div class="desc">Every Step-1 extraction is saved here so you don't lose it — survives Clear, a new submittal, and restarts. View, export (Word / Markdown), or delete any of them.</div>
+    <div class="row" style="margin-bottom:14px">
+      <div><input type="text" id="extractSearch" placeholder="Filter by base number or filename…"></div>
+    </div>
+    <div id="extractList"></div>
+  </div>
+  <div id="extractView"></div>
+</section>
+
+<!-- ============ CHECKLISTS TAB ============ -->
+<section class="tab" id="tab-checklists">
+  <div class="card">
+    <h2>Review checklists</h2>
+    <div class="desc">Requirement checklists distilled from each spec section (with the related sections it references captured). Saved here so you don't lose them — view, export (Word / Markdown), or delete.</div>
+    <div class="row" style="margin-bottom:14px">
+      <div><input type="text" id="checklistSearch" placeholder="Filter by section, title, or filename…"></div>
+    </div>
+    <div id="checklistList"></div>
+  </div>
+  <div id="checklistViewHost"></div>
 </section>
 
 <!-- ============ SPEC TAB ============ -->
@@ -210,15 +347,25 @@
           <input type="text" id="pdfLimit" value="20">
         </div>
       </div>
+      <div class="row" style="margin-top:14px">
+        <div>
+          <label>Max review output tokens</label>
+          <input type="text" id="reviewMaxTokens" value="16000">
+          <div class="muted" style="margin-top:5px">Caps how many findings fit before the response is cut off. Raise if long reviews look truncated; keep ≤ 16000 (the app calls the API without streaming).</div>
+        </div>
+      </div>
     </div>
 
     <!-- Local fields -->
     <div id="provLocal" class="hidden" style="margin-top:16px">
-      <div class="warnbox" id="localPdfNote">Local models can't read a PDF directly, so the app extracts the submittal's <b>text</b> and sends that. Scanned/image-only submittals will need OCR first.</div>
+      <div class="warnbox" id="localPdfNote">By default the app extracts the submittal's <b>text</b> and sends that — scanned/image-only submittals need OCR first. If your model is a <b>vision</b> model (e.g. llava, qwen2.5-vl, llama3.2-vision), tick the box below to send rendered page images so it can read drawings directly.</div>
       <div class="row">
         <div><label>Server URL</label><input type="text" id="localUrl" placeholder="http://localhost:11434"></div>
         <div><label>Model name</label><input type="text" id="localModel" list="localModelList" autocomplete="off" placeholder="e.g. qwen2.5:7b, llama3.1, gemma3:4b"><datalist id="localModelList"></datalist></div>
       </div>
+      <label style="display:flex;align-items:center;gap:8px;margin-top:12px;cursor:pointer">
+        <input type="checkbox" id="localVision" style="width:auto;margin:0"> This model can read images (vision) — send rendered page images
+      </label>
       <div style="margin-top:8px;display:flex;gap:10px;align-items:center">
         <button class="btn ghost sm" id="detectModels" type="button">↻ Detect installed models</button>
         <span class="muted" id="detectStatus"></span>
@@ -248,7 +395,31 @@
     </div>
   </div>
   <div class="card">
-    <h2>Review prompt template</h2>
+    <h2>Step 1 — Extraction prompts</h2>
+    <div class="desc">Used while the submittal PDF is read page-by-page (text + vision). The page number, image note, extracted text layer, and per-page descriptions are added automatically around these — edit only the wording.</div>
+
+    <label style="font-size:12.5px;color:var(--text)">Page describer — system prompt</label>
+    <textarea id="pageSystemTpl" style="width:100%;min-height:60px;margin-top:5px;background:var(--bg);border:1px solid var(--line);border-radius:7px;color:var(--text);padding:11px;font-size:12.5px;font-family:Consolas,monospace"></textarea>
+
+    <label style="font-size:12.5px;color:var(--text);display:block;margin-top:12px">Page describer — instruction</label>
+    <textarea id="pagePromptTpl" style="width:100%;min-height:120px;margin-top:5px;background:var(--bg);border:1px solid var(--line);border-radius:7px;color:var(--text);padding:11px;font-size:12.5px;font-family:Consolas,monospace"></textarea>
+
+    <label style="font-size:12.5px;color:var(--text);display:block;margin-top:12px">Overview synthesis — system prompt</label>
+    <textarea id="synthSystemTpl" style="width:100%;min-height:60px;margin-top:5px;background:var(--bg);border:1px solid var(--line);border-radius:7px;color:var(--text);padding:11px;font-size:12.5px;font-family:Consolas,monospace"></textarea>
+
+    <label style="font-size:12.5px;color:var(--text);display:block;margin-top:12px">Overview synthesis — instruction</label>
+    <textarea id="synthPromptTpl" style="width:100%;min-height:100px;margin-top:5px;background:var(--bg);border:1px solid var(--line);border-radius:7px;color:var(--text);padding:11px;font-size:12.5px;font-family:Consolas,monospace"></textarea>
+
+    <div style="margin-top:10px"><button class="btn ghost sm" id="resetStep1Prompts">Reset to default</button></div>
+  </div>
+  <div class="card">
+    <h2>Step 2 — Checklist prompt</h2>
+    <div class="desc">Distills the requirements checklist from the spec section. The spec section text, related sections, submittal overview, and return-format JSON are added automatically after this — edit only the wording.</div>
+    <textarea id="checklistPromptTpl" style="width:100%;min-height:180px;background:var(--bg);border:1px solid var(--line);border-radius:7px;color:var(--text);padding:11px;font-size:12.5px;font-family:Consolas,monospace"></textarea>
+    <div style="margin-top:10px"><button class="btn ghost sm" id="resetChecklistPrompt">Reset to default</button></div>
+  </div>
+  <div class="card">
+    <h2>Step 3 — Review prompt template</h2>
     <div class="desc">Discipline-neutral base prompt. Edit if your firm uses specific verbiage. <code>{SPEC}</code> and <code>{SUBMITTAL}</code> are placeholders.</div>
     <textarea id="promptTpl" style="width:100%;min-height:140px;background:var(--bg);border:1px solid var(--line);border-radius:7px;color:var(--text);padding:11px;font-size:12.5px;font-family:Consolas,monospace"></textarea>
     <div style="margin-top:10px"><button class="btn ghost sm" id="resetPrompt">Reset to default</button></div>
@@ -261,6 +432,15 @@
 </section>
 
 </main>
+
+<!-- ============ SPEC LOCATE MODAL ============ -->
+<div id="specModal" class="modal hidden">
+  <div class="modalcard">
+    <div class="modalhead"><span id="specModalTitle"></span><span class="spacer" style="flex:1"></span><button class="iconbtn" id="specModalClose" title="Close">✕</button></div>
+    <div class="modalbody" id="specModalBody"></div>
+  </div>
+</div>
+
 <script>
 pdfjsLib.GlobalWorkerOptions.workerSrc = "vendor/pdf.worker.min.js";
 
@@ -272,6 +452,10 @@ You are reviewing on behalf of the design team. Be rigorous: flag every deviatio
 
 Ignore any transmittal / cover sheet that rides on top of the submittal (e.g. a general contractor transmittal). Review the actual product data, shop drawings, and technical content.
 
+A large part of the submittal is drawings, diagrams, and images. Examine the visual content carefully — drawings, details, dimensions, schedules, tables, stamps, and figures — not just the machine-readable text. Treat the images as primary evidence.
+
+For every finding, report the 1-based page number in the submittal PDF where it is found (count from the very first page, including any cover pages).
+
 Tag every finding with a severity:
 - "Deviation"  — conflicts with or fails to meet a specified requirement
 - "Minor"      — small issue, clarification, or housekeeping item
@@ -280,6 +464,30 @@ Tag every finding with a severity:
 
 Then give an overall recommended action using standard submittal verbiage:
 "Approved", "Approved as Noted", "Revise and Resubmit", or "Rejected".`;
+
+/* ---- Step 1 (page-by-page extraction) prompts — editable in Settings.
+   The page number, image note, extracted text layer, and per-page descriptions
+   are added by the code around these; edit only the instruction wording here. ---- */
+const DEFAULT_PAGE_SYSTEM="You are a meticulous document analyst. You describe a single page of a PDF in clear, factual detail so a reader who cannot see the page understands exactly what is on it.";
+const DEFAULT_PAGE_PROMPT=
+`Describe this page in detail. Cover: what kind of page it is (form, letter, email, photograph, color chart, drawing, spec sheet, etc.), its purpose, all meaningful text and data, any tables, stamps, signatures, checkboxes, callouts/annotations, photos, logos, and notable visual elements. Quote key identifiers (names, dates, numbers, codes) verbatim. Start with a one-line title for the page, then the details.`;
+const DEFAULT_SYNTH_SYSTEM="You are a document analyst writing a concise executive overview of a multi-page PDF based on per-page descriptions.";
+const DEFAULT_SYNTH_PROMPT=
+`Write a short overview (4-8 sentences) explaining: what the whole document is, its purpose, who the parties are, and what it collectively establishes. Do not repeat every page; synthesize.`;
+
+/* ---- Step 2 (review checklist) prompt — editable in Settings.
+   The spec section text, related sections, submittal overview, and return-format
+   JSON are appended by the code; edit only the instruction wording here. ---- */
+const DEFAULT_CHECKLIST_PROMPT=
+`You are preparing a submittal reviewer's CHECKLIST from a project specification section. Extract every discrete requirement a reviewer must verify the submittal against. Be thorough and specific — one item per requirement.
+
+Cover, where present:
+- SUBMITTAL requirements: what must be submitted (product data, shop drawings, samples, certificates, mix designs, test reports, calculations, qualifications).
+- PRODUCT requirements: materials, manufacturers, basis-of-design products, referenced standards (ASTM/ANSI/etc.), dimensions, colors, finishes.
+- PERFORMANCE / QUALITY requirements: testing, tolerances, certifications, mock-ups, warranties, qualifications.
+- EXECUTION requirements relevant to what is submitted.
+
+For each item, quote the EXACT spec wording it comes from (specText) and its reference (e.g. 1.4.A.2). Also list any RELATED specification sections this section references that a reviewer should also consult.`;
 
 /* ---------- state ---------- */
 let DB=null, SPEC=null /*current spec version*/, CURSUB=null /*parsed submittal*/;
@@ -293,6 +501,10 @@ const cfg={
   set prompt(v){localStorage.setItem('sr_prompt',v)},
   get pdfLimit(){return parseFloat(localStorage.getItem('sr_pdflimit')||'20')},
   set pdfLimit(v){localStorage.setItem('sr_pdflimit',String(v))},
+  // max output tokens for the review call (caps how many findings fit before the response is truncated).
+  // Non-streaming fetch, so keep <= ~16000 to avoid HTTP timeouts.
+  get reviewMaxTokens(){return parseInt(localStorage.getItem('sr_reviewmaxtok')||'16000',10)},
+  set reviewMaxTokens(v){localStorage.setItem('sr_reviewmaxtok',String(v))},
   // provider: 'anthropic' | 'ollama' | 'openai' — default to local (LM Studio) so a shared copy works out of the box
   get provider(){return localStorage.getItem('sr_provider')||'openai'},
   set provider(v){localStorage.setItem('sr_provider',v)},
@@ -302,17 +514,50 @@ const cfg={
   set localModel(v){localStorage.setItem('sr_localmodel',v)},
   get numCtx(){return parseInt(localStorage.getItem('sr_numctx')||'32768',10)},
   set numCtx(v){localStorage.setItem('sr_numctx',String(v))},
+  // local model can read page images (vision) — sends rendered pages instead of text-only
+  get localVision(){return localStorage.getItem('sr_localvision')==='1'},
+  set localVision(v){localStorage.setItem('sr_localvision',v?'1':'0')},
+  // page-by-page extraction vision mode: 'auto' | 'always' | 'never'
+  get visionMode(){return localStorage.getItem('sr_visionmode')||'auto'},
+  set visionMode(v){localStorage.setItem('sr_visionmode',v)},
+  // max output tokens per page during Step 1 extraction (raise if descriptions get cut off)
+  get maxTokensPage(){return parseInt(localStorage.getItem('sr_maxtokpage')||'2000',10)},
+  set maxTokensPage(v){localStorage.setItem('sr_maxtokpage',String(v))},
+  // Step 1 — page-by-page extraction prompts (see DEFAULT_PAGE_* / DEFAULT_SYNTH_*)
+  get pageSystem(){return localStorage.getItem('sr_pagesystem')||DEFAULT_PAGE_SYSTEM},
+  set pageSystem(v){localStorage.setItem('sr_pagesystem',v)},
+  get pagePrompt(){return localStorage.getItem('sr_pageprompt')||DEFAULT_PAGE_PROMPT},
+  set pagePrompt(v){localStorage.setItem('sr_pageprompt',v)},
+  get synthSystem(){return localStorage.getItem('sr_synthsystem')||DEFAULT_SYNTH_SYSTEM},
+  set synthSystem(v){localStorage.setItem('sr_synthsystem',v)},
+  get synthPromptTpl(){return localStorage.getItem('sr_synthprompt')||DEFAULT_SYNTH_PROMPT},
+  set synthPromptTpl(v){localStorage.setItem('sr_synthprompt',v)},
+  // Step 2 — review checklist prompt (see DEFAULT_CHECKLIST_PROMPT)
+  get checklistPromptTpl(){return localStorage.getItem('sr_checklistprompt')||DEFAULT_CHECKLIST_PROMPT},
+  set checklistPromptTpl(v){localStorage.setItem('sr_checklistprompt',v)},
 };
+// how many submittal pages to rasterize when sending images (cost/perf cap)
+const IMG_MAX_PAGES=30, IMG_SCALE=1.6, IMG_QUALITY=0.72;
 
 /* ---------- IndexedDB ---------- */
 function openDB(){
   return new Promise((res,rej)=>{
-    const r=indexedDB.open('submittal_review',1);
+    const r=indexedDB.open('submittal_review',3);
     r.onupgradeneeded=e=>{
       const db=e.target.result;
       if(!db.objectStoreNames.contains('specs')) db.createObjectStore('specs',{keyPath:'id',autoIncrement:true});
       if(!db.objectStoreNames.contains('reviews')){
         const s=db.createObjectStore('reviews',{keyPath:'id',autoIncrement:true});
+        s.createIndex('base','baseNumber',{unique:false});
+      }
+      // v2: persist Step-1 extractions so they survive Clear / new submittal / app restart
+      if(!db.objectStoreNames.contains('extractions')){
+        const s=db.createObjectStore('extractions',{keyPath:'id',autoIncrement:true});
+        s.createIndex('base','baseNumber',{unique:false});
+      }
+      // v3: persist Step-2 review checklists
+      if(!db.objectStoreNames.contains('checklists')){
+        const s=db.createObjectStore('checklists',{keyPath:'id',autoIncrement:true});
         s.createIndex('base','baseNumber',{unique:false});
       }
     };
@@ -363,6 +608,25 @@ async function pdfToText(file,onPage){
   return {pages,numPages:pdf.numPages,chars};
 }
 
+/* ---------- PDF page rasterization (for image-based model input) ---------- */
+/* Renders up to maxPages pages to JPEG data URLs. Returns {images:[{page,dataUrl}], total, capped}. */
+async function pdfPageImages(file,{maxPages=IMG_MAX_PAGES,scale=IMG_SCALE,quality=IMG_QUALITY}={},onPage){
+  const buf=await file.arrayBuffer();
+  const pdf=await pdfjsLib.getDocument({data:buf}).promise;
+  const total=pdf.numPages, n=Math.min(total,maxPages), images=[];
+  const canvas=document.createElement('canvas');
+  const ctx=canvas.getContext('2d',{alpha:false});
+  for(let i=1;i<=n;i++){
+    const page=await pdf.getPage(i);
+    const vp=page.getViewport({scale});
+    canvas.width=Math.ceil(vp.width); canvas.height=Math.ceil(vp.height);
+    await page.render({canvasContext:ctx,viewport:vp}).promise;
+    images.push({page:i,dataUrl:canvas.toDataURL('image/jpeg',quality)});
+    if(onPage) onPage(i,n);
+  }
+  return {images,total,capped:total>n};
+}
+
 /* ---------- section parsing ---------- */
 function parseSections(pages){
   // build offset->page map
@@ -401,10 +665,9 @@ async function fileToBase64(file){
 /* ---------- model dispatch ---------- */
 async function runModel(spec,section,sub,priorFindings,maxTokens){
   const prov=cfg.provider;
-  const pdfCapable=(prov==='anthropic'); // local models get extracted text, not PDF blocks
-  const {blocks,promptText}=await buildContent(spec,section,sub,priorFindings,pdfCapable);
-  if(prov==='ollama')  return callOllama(promptText,maxTokens);
-  if(prov==='openai')  return callOpenAI(promptText,maxTokens);
+  const {blocks,promptText,images}=await buildContent(spec,section,sub,priorFindings,prov);
+  if(prov==='ollama')  return callOllama(promptText,maxTokens,images);
+  if(prov==='openai')  return callOpenAI(promptText,maxTokens,images);
   return callAnthropic(blocks,maxTokens);
 }
 
@@ -422,15 +685,17 @@ async function callAnthropic(contentBlocks,maxTokens){
   if(!r.ok){let detail='';try{const j=await r.json();detail=j.error?.message||JSON.stringify(j);}catch(e){detail=await r.text();}throw new Error('API '+r.status+': '+detail);}
   const j=await r.json();
   const text=(j.content||[]).filter(b=>b.type==='text').map(b=>b.text).join('');
-  return parseJSON(text);
+  return parseJSON(text,j.stop_reason==='max_tokens');
 }
 
 /* ---------- Ollama (native /api/chat) ---------- */
-async function callOllama(promptText,maxTokens){
+async function callOllama(promptText,maxTokens,images){
   if(!cfg.localModel) throw new Error('No model name set — open Settings, enter your model (or click “Detect installed models”).');
   const base=cfg.localUrl.replace(/\/+$/,'');
+  const msg={role:'user',content:promptText};
+  if(images&&images.length) msg.images=images.map(im=>im.dataUrl.split(',')[1]); // Ollama wants bare base64
   const body={model:cfg.localModel,stream:false,format:'json',
-    messages:[{role:'user',content:promptText}],
+    messages:[msg],
     options:{num_ctx:cfg.numCtx,temperature:0.2,num_predict:maxTokens||3500}};
   let r;
   try{r=await fetch(base+'/api/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});}
@@ -448,7 +713,7 @@ const REVIEW_SCHEMA={
     recommendedAction:{type:'string',enum:['Approved','Approved as Noted','Revise and Resubmit','Rejected']},
     findings:{type:'array',items:{type:'object',properties:{
       severity:{type:'string',enum:['Deviation','Minor','Question','Compliant']},
-      category:{type:'string'},specReference:{type:'string'},description:{type:'string'},location:{type:'string'}
+      category:{type:'string'},specReference:{type:'string'},specText:{type:'string'},description:{type:'string'},location:{type:'string'},page:{type:'integer'}
     },required:['severity','description']}},
     priorComments:{type:'array',items:{type:'object',properties:{
       prior:{type:'string'},status:{type:'string',enum:['Resolved','Not Resolved','Partial','N/A']},explanation:{type:'string'}
@@ -458,15 +723,18 @@ const REVIEW_SCHEMA={
 };
 
 /* ---------- OpenAI-compatible (LM Studio, llama.cpp, etc.) ---------- */
-async function callOpenAI(promptText,maxTokens){
+async function callOpenAI(promptText,maxTokens,images,schema){
   if(!cfg.localModel) throw new Error('No model name set — open Settings, enter your model (or click “Detect installed models”).');
   const base=cfg.localUrl.replace(/\/+$/,'');
   const url=base+(/\/v1$/.test(base)?'':'/v1')+'/chat/completions';
   const headers={'content-type':'application/json','authorization':'Bearer '+(cfg.key||'local')};
-  const baseBody={model:cfg.localModel,temperature:0.2,max_tokens:maxTokens||3500,messages:[{role:'user',content:promptText}]};
+  const content=(images&&images.length)
+    ? [{type:'text',text:promptText},...images.map(im=>({type:'image_url',image_url:{url:im.dataUrl}}))]
+    : promptText;
+  const baseBody={model:cfg.localModel,temperature:0.2,max_tokens:maxTokens||3500,messages:[{role:'user',content}]};
   // Try structured output, then json_object, then plain — different servers support different things (LM Studio wants json_schema).
   const attempts=[
-    {...baseBody,response_format:{type:'json_schema',json_schema:{name:'submittal_review',strict:false,schema:REVIEW_SCHEMA}}},
+    {...baseBody,response_format:{type:'json_schema',json_schema:{name:'structured_output',strict:false,schema:schema||REVIEW_SCHEMA}}},
     {...baseBody,response_format:{type:'json_object'}},
     baseBody
   ];
@@ -483,36 +751,82 @@ async function callOpenAI(promptText,maxTokens){
   }
   throw new Error(lastErr);
 }
-function parseJSON(text){
+function parseJSON(text,truncated){
   // locate the first balanced JSON object in the response (handles ```json fences and prose)
   try{return JSON.parse(text.trim());}catch(e){}
   let depth=0,start=text.indexOf('{'),inStr=false,esc=false;
-  for(let i=start;i<text.length;i++){
+  if(start>=0) for(let i=start;i<text.length;i++){
     const c=text[i];
     if(inStr){if(esc)esc=false;else if(c==='\\')esc=true;else if(c==='"')inStr=false;continue;}
     if(c==='"')inStr=true;else if(c==='{')depth++;else if(c==='}'){depth--;if(depth===0){try{return JSON.parse(text.slice(start,i+1));}catch(e){}}}
   }
-  throw new Error('Could not parse a structured review from the model response.');
+  // no balanced object closed — likely the response was cut off (max_tokens). Try to repair it.
+  if(start>=0){try{return JSON.parse(repairJSON(text.slice(start)));}catch(e){}}
+  console.warn('Unparseable model response:',text);
+  throw new Error(truncated
+    ? 'The review was cut off before it finished (hit the output token limit). Try a smaller submittal or a more concise prompt.'
+    : 'Could not parse a structured review from the model response.');
+}
+/* Best-effort repair of JSON truncated mid-output: close any open string, drop a dangling
+   trailing token, then close all still-open brackets in order. */
+function repairJSON(s){
+  let inStr=false,esc=false; const stack=[];
+  for(let i=0;i<s.length;i++){
+    const c=s[i];
+    if(inStr){if(esc)esc=false;else if(c==='\\')esc=true;else if(c==='"')inStr=false;continue;}
+    if(c==='"')inStr=true;
+    else if(c==='{')stack.push('}');
+    else if(c==='[')stack.push(']');
+    else if(c==='}'||c===']')stack.pop();
+  }
+  let out=s;
+  if(inStr) out+='"';                        // close an open string (keeps a partial value)
+  out=out.replace(/\s+$/,'');
+  out=out.replace(/,$/,'');                   // trailing comma
+  out=out.replace(/"[^"]*"\s*:\s*$/,'');      // dangling "key": with no value yet
+  out=out.replace(/,$/,'');                   // comma left in front of that key
+  for(let i=stack.length-1;i>=0;i--) out+=stack[i]; // close brackets, innermost first
+  return out;
 }
 
 /* ---------- build review content ---------- */
-/* pdfCapable=true (Anthropic): may attach the submittal as a PDF block.
-   pdfCapable=false (local models): always send extracted text, with tighter caps to fit local context. */
-async function buildContent(spec,section,sub,priorFindings,pdfCapable){
-  const blocks=[];
+/* Hybrid image delivery, by provider:
+   - Anthropic, size <= pdfLimit : attach the raw PDF (Claude reads text + page images natively).
+   - Anthropic, size  > pdfLimit : rasterize pages to image blocks (drawings preserved) + text supplement.
+   - Local + vision enabled       : send rendered page images + text supplement.
+   - Local, no vision             : extracted text only (tighter caps to fit local context). */
+async function buildContent(spec,section,sub,priorFindings,prov){
+  const blocks=[]; let images=[];
+  const isAnthropic=(prov==='anthropic');
   const sizeMB=sub.file.size/1048576;
-  const secCap=pdfCapable?120000:48000;
-  const subCap=pdfCapable?180000:48000;
+  const secCap=isAnthropic?120000:48000;
+  const subCap=isAnthropic?180000:48000;
   let submittalNote='';
-  const attachPdf=pdfCapable && sizeMB<=cfg.pdfLimit;
-  if(attachPdf){
+  if(sub.extraction){
+    // Step 1 already read the PDF page-by-page — feed those descriptions as the submittal content.
+    const ex=sub.extraction;
+    const perPage=ex.pages.map(p=>`Page ${p.number}: ${p.description}`).join('\n\n');
+    submittalNote=(`(The submittal was first read page-by-page by an AI vision/text pass; the descriptions below ARE the submittal content to review. `+
+      `Page numbers are 1-based pages of the submittal PDF — cite them in your findings.)\n\n`+
+      `OVERALL SUMMARY:\n${ex.overview}\n\n--- PAGE-BY-PAGE DESCRIPTIONS ---\n${perPage}`).slice(0,subCap);
+  }else if(isAnthropic && sizeMB<=cfg.pdfLimit){
     const b64=await fileToBase64(sub.file);
     blocks.push({type:'document',source:{type:'base64',media_type:'application/pdf',data:b64}});
-    submittalNote='(submittal attached above as a PDF document)';
+    submittalNote='(submittal attached above as a PDF document — read its text AND examine every drawing, detail and page image)';
+  }else if(isAnthropic){
+    // too large to attach raw: rasterize pages so drawings/images are not lost
+    const {images:imgs,total,capped}=await pdfPageImages(sub.file);
+    imgs.forEach(im=>blocks.push({type:'image',source:{type:'base64',media_type:'image/jpeg',data:im.dataUrl.split(',')[1]}}));
+    const {pages}=await pdfToText(sub.file);
+    submittalNote=`(${sizeMB.toFixed(1)}MB PDF too large to attach raw — ${imgs.length}${capped?` of ${total}`:''} page images attached above${capped?'; remaining pages omitted':''}). Extracted text supplement:\n`+pages.join('\n').slice(0,subCap);
+  }else if(cfg.localVision){
+    const {images:imgs,total,capped}=await pdfPageImages(sub.file);
+    images=imgs;
+    const {pages}=await pdfToText(sub.file);
+    submittalNote=`(${imgs.length}${capped?` of ${total}`:''} submittal page images attached${capped?'; remaining pages omitted':''}). Extracted text supplement:\n`+pages.join('\n').slice(0,subCap);
   }else{
     const {pages}=await pdfToText(sub.file);
-    const txt=pages.join('\n').slice(0,subCap);
-    submittalNote=(pdfCapable?'SUBMITTAL TEXT (extracted; '+sizeMB.toFixed(1)+'MB PDF too large to attach directly):\n':'SUBMITTAL TEXT (extracted from the PDF):\n')+txt;
+    submittalNote='SUBMITTAL TEXT (extracted from the PDF):\n'+pages.join('\n').slice(0,subCap);
   }
   let instr=cfg.prompt
     .replace('{SPEC}','')
@@ -540,6 +854,19 @@ Prior findings:
 ${priorFindings.map((f,i)=>`${i+1}. [${f.severity}] ${f.category||''}: ${f.description}`).join('\n')}
 `;
   }
+  // Step-2 checklist (guidance): the requirements distilled from the spec section + related sections
+  if(sub.checklist && Array.isArray(sub.checklist.checklist) && sub.checklist.checklist.length){
+    prompt+=`
+
+--- REVIEWER CHECKLIST (requirements distilled from the spec section${sub.checklist.relatedSections&&sub.checklist.relatedSections.length?' and the sections it references':''}) ---
+Work through this checklist: for each item, verify whether the submittal satisfies or demonstrates it, and raise a finding for anything not met, missing, or unclear. Use it to be exhaustive — do not limit findings to this list if you spot other issues.
+${sub.checklist.checklist.map((it,i)=>`${i+1}. [${it.type||'Other'}] ${it.requirement}${it.specReference?` (spec ${it.specReference})`:''}`).join('\n')}`;
+    if(sub.checklist.relatedSections&&sub.checklist.relatedSections.length){
+      prompt+=`
+
+Related spec sections to keep in mind: ${sub.checklist.relatedSections.map(r=>r.sectionCode+(r.title?(' — '+r.title):'')).join('; ')}`;
+    }
+  }
   // Output schema instruction
   prompt+=`
 
@@ -549,14 +876,422 @@ Respond with ONLY a JSON object, no prose outside it, in exactly this shape:
   "summary": "1-3 sentence overall assessment",
   "recommendedAction": "Approved | Approved as Noted | Revise and Resubmit | Rejected",
   "findings": [
-    {"severity":"Deviation|Minor|Question|Compliant","category":"short label","specReference":"e.g. 2.1.A or 1.05.C","description":"the finding","location":"where in the submittal, if known"}
+    {"severity":"Deviation|Minor|Question|Compliant","category":"short label","specReference":"e.g. 2.1.A or 1.05.C","specText":"the EXACT verbatim wording copied word-for-word from the PROJECT SPECIFICATION SECTION above that this finding is based on (1-3 sentences/clauses) so the reviewer can see exactly what the submittal must satisfy; omit only if no specific clause applies","description":"the finding","location":"where in the submittal, if known","page":"1-based page number in the submittal PDF where this is found; omit if unknown"}
   ]${priorFindings&&priorFindings.length?`,
   "priorComments": [
     {"prior":"restate the prior finding briefly","status":"Resolved|Not Resolved|Partial|N/A","explanation":"how it was or wasn't addressed in this revision"}
   ]`:''}
 }`;
   blocks.push({type:'text',text:prompt});
-  return {blocks,promptText:prompt};
+  return {blocks,promptText:prompt,images};
+}
+
+/* ===================================================================== */
+/*  STEP 1 — PAGE-BY-PAGE EXTRACTION (ported from pdf-describer/core.py)   */
+/*  Reads each page (text + vision) → per-page description → overview.     */
+/*  The result becomes the submittal content that Step 2's review reads.   */
+/* ===================================================================== */
+/* PAGE_SYSTEM / SYNTH_SYSTEM and the instruction wording below are user-editable in
+   Settings (cfg.pageSystem / cfg.pagePrompt / cfg.synthSystem / cfg.synthPromptTpl).
+   The scaffolding around them (page number, image note, text layer, descriptions) stays here. */
+function pageUserPrompt(p,hasImage){
+  const textBlock=(p.text||'').trim()||'(no extractable text — likely a scanned image or photo)';
+  const imgNote=hasImage
+    ?'An image of the page is attached. Use it as the primary source of truth, especially for photos, charts, stamps, handwriting, logos, and layout.\n\n'
+    :'No image is attached; work from the extracted text layer below.\n\n';
+  return `This is page ${p.number} of a PDF.\n\n${imgNote}`+
+    cfg.pagePrompt+
+    `\n\n--- Extracted text layer ---\n${textBlock}`;
+}
+function synthPrompt(title,descriptions){
+  return `The following are per-page descriptions of a ${descriptions.length}-page PDF named '${title}'.\n\n`+
+    cfg.synthPromptTpl+
+    `\n\n--- Per-page descriptions ---\n${descriptions.join('\n\n')}`;
+}
+/* auto: vision for scanned / low-text pages (cheaper; text-rich pages describe from text). */
+function shouldUseVisionPage(text,mode,lowText=120){
+  if(mode==='never') return false;
+  if(mode==='always') return true;
+  return (text||'').trim().length<lowText;
+}
+
+/* ---- plain-text LLM call (no JSON schema) — one per page + the overview ---- */
+async function llmText(system,userText,imageDataUrl,maxTokens){
+  const prov=cfg.provider;
+  if(prov==='ollama') return ollamaText(system,userText,imageDataUrl,maxTokens);
+  if(prov==='openai') return openaiText(system,userText,imageDataUrl,maxTokens);
+  return anthropicText(system,userText,imageDataUrl,maxTokens);
+}
+async function anthropicText(system,userText,imageDataUrl,maxTokens){
+  const key=cfg.key; if(!key) throw new Error('No API key set — add it in Settings.');
+  const content=[];
+  if(imageDataUrl) content.push({type:'image',source:{type:'base64',media_type:'image/jpeg',data:imageDataUrl.split(',')[1]}});
+  content.push({type:'text',text:userText});
+  // note: no `temperature` — some Anthropic models reject it ("temperature is deprecated for this model"),
+  // matching the review call (callAnthropic) which also omits it.
+  const body={model:cfg.model,max_tokens:maxTokens||1200,system,messages:[{role:'user',content}]};
+  const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',
+    headers:{'content-type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+    body:JSON.stringify(body)});
+  if(!r.ok){let d='';try{const j=await r.json();d=j.error?.message||JSON.stringify(j);}catch(e){d=await r.text();}throw new Error('API '+r.status+': '+d);}
+  const j=await r.json();
+  return (j.content||[]).filter(b=>b.type==='text').map(b=>b.text).join('').trim();
+}
+async function ollamaText(system,userText,imageDataUrl,maxTokens){
+  if(!cfg.localModel) throw new Error('No model name set — open Settings.');
+  const base=cfg.localUrl.replace(/\/+$/,'');
+  const msg={role:'user',content:userText};
+  if(imageDataUrl) msg.images=[imageDataUrl.split(',')[1]];
+  const body={model:cfg.localModel,stream:false,messages:[{role:'system',content:system},msg],
+    options:{num_ctx:cfg.numCtx,temperature:0.2,num_predict:maxTokens||1200}};
+  let r;
+  try{r=await fetch(base+'/api/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});}
+  catch(e){throw new Error('Could not reach Ollama at '+base+'. Make sure it is running and OLLAMA_ORIGINS allows this page. ['+e.message+']');}
+  if(!r.ok){let d='';try{d=(await r.json()).error||'';}catch(e){d=await r.text();}throw new Error('Ollama '+r.status+': '+d);}
+  const j=await r.json();
+  return ((j.message&&j.message.content)||'').trim();
+}
+async function openaiText(system,userText,imageDataUrl,maxTokens){
+  if(!cfg.localModel) throw new Error('No model name set — open Settings.');
+  const base=cfg.localUrl.replace(/\/+$/,'');
+  const url=base+(/\/v1$/.test(base)?'':'/v1')+'/chat/completions';
+  const headers={'content-type':'application/json','authorization':'Bearer '+(cfg.key||'local')};
+  const userContent=imageDataUrl?[{type:'text',text:userText},{type:'image_url',image_url:{url:imageDataUrl}}]:userText;
+  const body={model:cfg.localModel,temperature:0.2,max_tokens:maxTokens||1200,
+    messages:[{role:'system',content:system},{role:'user',content:userContent}]};
+  let r;
+  try{r=await fetch(url,{method:'POST',headers,body:JSON.stringify(body)});}
+  catch(e){throw new Error('Could not reach local server at '+base+'. Check the URL and that the server allows browser (CORS) requests. ['+e.message+']');}
+  if(!r.ok){let d='';try{const jj=await r.json();d=jj.error?(jj.error.message||JSON.stringify(jj.error)):JSON.stringify(jj);}catch(e){d=await r.text();}throw new Error('Local '+r.status+': '+d);}
+  const j=await r.json();
+  return ((j.choices&&j.choices[0]&&j.choices[0].message&&j.choices[0].message.content)||'').trim();
+}
+
+/* Drive the whole extraction. onProgress(done,total,usedVision,phase).
+   maxTokens caps each page description; too low and a page gets cut off mid-output. */
+async function extractSubmittal(file,visionMode,maxTokens,onProgress){
+  maxTokens=maxTokens||cfg.maxTokensPage;
+  const {pages:texts,numPages}=await pdfToText(file);
+  const visionCapable=(cfg.provider==='anthropic')||cfg.localVision; // only these can read page images
+  let imgByPage={};
+  if(visionCapable && visionMode!=='never'){
+    // scale 2.0 matches the standalone PDF describer's render quality (sharper small text in drawings/charts)
+    const {images}=await pdfPageImages(file,{maxPages:IMG_MAX_PAGES,scale:2.0});
+    images.forEach(im=>{imgByPage[im.page]=im.dataUrl;});
+  }
+  const pages=[];
+  for(let i=1;i<=numPages;i++){
+    const text=texts[i-1]||'';
+    const wantVision=visionCapable && shouldUseVisionPage(text,visionMode);
+    const img=wantVision?imgByPage[i]:null; // image only exists for pages within the rasterize cap
+    const p={number:i,text,usedVision:!!img,description:'',error:''};
+    if(onProgress) onProgress(i,numPages,!!img,'page');
+    try{ p.description=await llmText(cfg.pageSystem,pageUserPrompt(p,!!img),img,maxTokens); }
+    catch(e){ p.error=e.message; p.description='_(Failed to describe page '+i+': '+e.message+')_'; }
+    pages.push(p);
+  }
+  if(onProgress) onProgress(numPages,numPages,false,'synth');
+  let overview='';
+  try{ overview=await llmText(cfg.synthSystem,synthPrompt(file.name,pages.map(p=>`Page ${p.number}: ${p.description}`)),null,Math.max(maxTokens,1500)); }
+  catch(e){ overview='_(Failed to synthesize overview: '+e.message+')_'; }
+  return {pages,overview,numPages,visionMode};
+}
+
+/* Run extraction with full UI feedback. Returns true on success. Shared by the
+   Step-1 button and by runReview() (which auto-extracts if it hasn't been done). */
+async function doExtract(){
+  if(!CURSUB){toast('Drop a submittal first.','err');return false;}
+  if(cfg.provider==='anthropic' && !cfg.key){toast('Add your Anthropic API key in Settings first.','err');switchTab('settings');return false;}
+  if(cfg.provider!=='anthropic' && !cfg.localModel){toast('Set your local model in Settings first.','err');switchTab('settings');return false;}
+  const btn=$('extractBtn'); btn.disabled=true; $('runReviewBtn').disabled=true;
+  $('extractProg').classList.remove('hidden');
+  const bar=$('extractProg').firstElementChild; bar.style.width='0';
+  const t0=Date.now();
+  try{
+    const maxTok=parseInt($('maxTokPage').value,10)||cfg.maxTokensPage;
+    const ex=await extractSubmittal(CURSUB.file,$('visionMode').value,maxTok,(i,n,vision,phase)=>{
+      bar.style.width=(i/n*100)+'%';
+      if(phase==='synth') $('extractStatus').innerHTML='<span class="spinner"></span> Writing overall summary…';
+      else $('extractStatus').innerHTML=`<span class="spinner"></span> Describing page ${i} / ${n} (${vision?'vision':'text'})…`;
+    });
+    CURSUB.extraction=ex;
+    // persist so the extraction isn't lost on Clear / new submittal / app restart (Extractions tab)
+    const exRec={baseNumber:CURSUB.parsed.baseNumber||'',fileName:CURSUB.parsed.name,
+      sectionCode:CURSUB.parsed.ok?CURSUB.parsed.sectionCode:'',pages:ex.pages,overview:ex.overview,
+      numPages:ex.numPages,visionMode:ex.visionMode,createdAt:new Date().toISOString()};
+    if(CURSUB.extractionRecordId) exRec.id=CURSUB.extractionRecordId; // re-extract updates the same record
+    try{ CURSUB.extractionRecordId=await put('extractions',exRec); }catch(e){}
+    $('extractProg').classList.add('hidden'); bar.style.width='0';
+    $('extractStatus').textContent=`Extracted ${ex.numPages} page(s) in ${((Date.now()-t0)/1000).toFixed(1)}s — saved to Extractions; the review will use this.`;
+    renderExtraction(ex,$('extractResult'),CURSUB.extractionRecordId);
+    toast('Extraction complete','ok');
+    return true;
+  }catch(e){
+    $('extractProg').classList.add('hidden');
+    $('extractStatus').innerHTML='<span style="color:var(--bad)">Error: '+esc(e.message)+'</span>';
+    toast('Extraction failed: '+e.message,'err');
+    return false;
+  }finally{ btn.disabled=false; $('runReviewBtn').disabled=!(CURSUB&&CURSUB.section); }
+}
+
+function renderExtraction(ex,host,recId){
+  const errs=ex.pages.filter(p=>p.error).length;
+  let html=`<div class="card" style="margin-bottom:0">
+    <div class="actionbar" style="background:rgba(74,158,255,.08);border-color:var(--accent);color:#a9d2ff">
+      <span style="font-size:16px">📄</span>
+      <span>Extracted ${ex.numPages} page(s)${errs?` · ${errs} failed`:''} — this is the info the review reads</span>
+      <span class="spacer" style="flex:1"></span>
+      <button class="btn ghost sm" data-ext-doc="${recId}">Export Word</button>
+      <button class="btn ghost sm" data-ext-md="${recId}" style="margin-left:6px">Export MD</button>
+    </div>
+    <h2 style="font-size:14px;margin:4px 0 8px">Overview</h2>
+    <p style="margin:0 0 12px;white-space:pre-wrap">${esc(ex.overview)}</p>
+    <details><summary>Page-by-page (${ex.numPages})</summary><div style="margin-top:10px">`;
+  html+=ex.pages.map(p=>`<div class="finding">
+      <div class="top"><span class="pill ${p.usedVision?'q':'ok'}">${p.usedVision?'🖼️ vision':'📝 text'}</span>
+      <span class="cat">Page ${p.number}</span>${p.error?'<span class="pill dev">error</span>':''}</div>
+      <div style="white-space:pre-wrap">${esc(p.description)}</div></div>`).join('');
+  html+='</div></details></div>';
+  host.innerHTML=html;
+}
+function extractionToMarkdown(name,ex){
+  let md=`# ${name} — extracted description\n\n## Overview\n\n${ex.overview}\n\n---\n\n`;
+  ex.pages.forEach(p=>{md+=`## Page ${p.number}${p.usedVision?' _(vision)_':''}\n\n${p.description}\n\n`;});
+  return md;
+}
+function extractionToDocHtml(name,ex){
+  const pages=ex.pages.map(p=>`<div style="margin:0 0 14px;padding:10px 12px;border:1px solid #ccc;border-left:4px solid ${p.usedVision?'#6c3fb5':'#1e8449'}">
+    <p style="margin:0 0 5px"><b>Page ${p.number}</b>&nbsp;&nbsp;<span style="color:#666">${p.usedVision?'vision':'text'}</span>${p.error?' &#8212; <span style="color:#c0392b">error</span>':''}</p>
+    <div style="white-space:pre-wrap">${esc(p.description)}</div></div>`).join('');
+  return `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="utf-8">
+<title>${esc(name)} — extracted description</title>
+<style>
+body{font-family:Calibri,Arial,sans-serif;font-size:11pt;color:#1a1a1a}
+h1{font-size:17pt;margin:0 0 6px}
+h2{font-size:13pt;border-bottom:1px solid #ccc;padding-bottom:3px;margin:20px 0 8px}
+</style></head><body>
+<h1>${esc(name)} &#8212; extracted description</h1>
+<h2>Overview</h2>
+<div style="white-space:pre-wrap">${esc(ex.overview)}</div>
+<h2>Page-by-page (${ex.numPages})</h2>
+${pages}
+</body></html>`;
+}
+
+/* ---------- saved extractions (own IndexedDB store) ---------- */
+async function getExtraction(id){const all=await getAll('extractions');return all.find(x=>x.id===id);}
+async function exportExtractionDoc(id){const r=await getExtraction(id);if(r)download((r.baseNumber||'submittal')+'-description.doc',extractionToDocHtml(r.fileName,r),'application/msword');}
+async function exportExtractionMd(id){const r=await getExtraction(id);if(r)download((r.baseNumber||'submittal')+'-description.md',extractionToMarkdown(r.fileName,r),'text/markdown');}
+async function viewExtraction(id){const r=await getExtraction(id);if(!r)return;renderExtraction(r,$('extractView'),r.id);$('extractView').scrollIntoView({behavior:'smooth',block:'start'});}
+async function refreshExtractions(){
+  const all=await getAll('extractions');
+  const host=$('extractList');
+  if(!all.length){host.innerHTML='<div class="empty">No extractions yet. Run Step 1 on the Review tab.</div>';$('extractView').innerHTML='';return;}
+  const q=($('extractSearch').value||'').toLowerCase();
+  all.sort((a,b)=>(b.createdAt||'').localeCompare(a.createdAt||''));
+  let any=false;
+  let out='<table><thead><tr><th>Submittal</th><th>Pages</th><th>Vision</th><th>Extracted</th><th></th></tr></thead><tbody>';
+  for(const r of all){
+    const blob=((r.baseNumber||'')+' '+(r.fileName||'')).toLowerCase();
+    if(q&&!blob.includes(q)) continue;
+    any=true;
+    const errs=(r.pages||[]).filter(p=>p.error).length;
+    out+=`<tr>
+      <td>${esc(r.fileName||'')}<div class="muted" style="font-size:11px">${esc(r.baseNumber||'')}${errs?` · ${errs} failed`:''}</div></td>
+      <td>${r.numPages}</td>
+      <td class="muted">${esc(r.visionMode||'')}</td>
+      <td class="muted">${esc(new Date(r.createdAt).toLocaleString())}</td>
+      <td style="white-space:nowrap"><a class="link" data-viewext="${r.id}">View</a> · <a class="link" data-ext-doc="${r.id}">Word</a> · <a class="link" data-ext-md="${r.id}">MD</a> · <a class="link" data-delext="${r.id}">Delete</a></td>
+    </tr>`;
+  }
+  out+='</tbody></table>';
+  host.innerHTML=any?out:'<div class="empty">No match.</div>';
+}
+
+/* ===================================================================== */
+/*  STEP 2 — REVIEW CHECKLIST (requirements distilled from the spec)       */
+/*  Captures related/referenced sections, then the model lists every       */
+/*  requirement the submittal must satisfy. Fed into the review as guidance.*/
+/* ===================================================================== */
+const CHECKLIST_SCHEMA={
+  type:'object',
+  properties:{
+    checklist:{type:'array',items:{type:'object',properties:{
+      requirement:{type:'string'},
+      specReference:{type:'string'},
+      type:{type:'string',enum:['Submittal','Product','Performance','Quality','Execution','Other']},
+      specText:{type:'string'}
+    },required:['requirement']}},
+    relatedSections:{type:'array',items:{type:'object',properties:{
+      sectionCode:{type:'string'},title:{type:'string'},why:{type:'string'}
+    },required:['sectionCode']}}
+  },
+  required:['checklist']
+};
+
+/* Find other spec sections referenced inside this section's text (e.g. "Section 03 30 00").
+   Only keeps codes that actually exist in the loaded spec, which filters out false hits. */
+function findRelatedSections(section,spec){
+  if(!spec||!section||!section.text) return [];
+  const re=/\b(\d{2})\s*(\d{2})\s*(\d{2})\b/g; let m; const found=new Set();
+  while((m=re.exec(section.text))) found.add(m[1]+m[2]+m[3]);
+  found.delete(section.code);
+  const out=[];
+  found.forEach(code=>{ if(spec.sections[code]) out.push(spec.sections[code]); });
+  return out.sort((a,b)=>a.code.localeCompare(b.code));
+}
+
+function checklistPrompt(spec,section,related,extraction){
+  const isAnthropic=cfg.provider==='anthropic';
+  const secCap=isAnthropic?80000:30000, relCap=isAnthropic?8000:3000;
+  const relBlock=(related&&related.length)
+    ? related.map(s=>`Related Section ${s.sectionCode} — ${s.title}\n${(s.text||'').slice(0,relCap)}`).join('\n\n')
+    : '(none detected in the section text)';
+  const exBlock=extraction?`\n\n--- WHAT THE SUBMITTAL ACTUALLY CONTAINS (AI-extracted overview, to help you prioritize) ---\n${extraction.overview||''}`:'';
+  // Instruction wording is user-editable in Settings (cfg.checklistPromptTpl); the spec/related/return-format data is appended here.
+  return cfg.checklistPromptTpl+`\n\n`+
+    `--- PROJECT SPECIFICATION SECTION ---\nSection ${section.sectionCode} — ${section.title}\n(from "${spec.name}", issued ${spec.issueDate||'n/a'})\n\n${(section.text||'').slice(0,secCap)}\n\n`+
+    `--- RELATED SECTIONS (referenced by the section above) ---\n${relBlock}`+
+    exBlock+
+    `\n\n--- RETURN FORMAT ---\nRespond with ONLY a JSON object in exactly this shape:\n`+
+    `{\n  "checklist": [\n    {"requirement":"the thing to verify","specReference":"e.g. 1.4.A.2","type":"Submittal|Product|Performance|Quality|Execution|Other","specText":"exact verbatim spec wording this comes from"}\n  ],\n  "relatedSections": [\n    {"sectionCode":"e.g. 03 30 00","title":"if known","why":"why a reviewer should consult it"}\n  ]\n}`;
+}
+
+async function buildChecklist(spec,section,related,extraction){
+  const prov=cfg.provider;
+  const prompt=checklistPrompt(spec,section,related,extraction);
+  const maxTok=prov==='anthropic'?cfg.reviewMaxTokens:4000;
+  let result;
+  if(prov==='ollama') result=await callOllama(prompt,maxTok,null);
+  else if(prov==='openai') result=await callOpenAI(prompt,maxTok,null,CHECKLIST_SCHEMA);
+  else result=await callAnthropic([{type:'text',text:prompt}],maxTok);
+  const checklist=Array.isArray(result.checklist)?result.checklist:[];
+  // merge deterministically-detected related sections with any the model named
+  const relMap={};
+  (related||[]).forEach(s=>{relMap[s.sectionCode]={sectionCode:s.sectionCode,title:s.title,why:'Referenced in the section text'};});
+  (Array.isArray(result.relatedSections)?result.relatedSections:[]).forEach(r=>{
+    if(r&&r.sectionCode){const k=String(r.sectionCode).trim();const prev=relMap[k]||{sectionCode:k};relMap[k]={sectionCode:k,title:r.title||prev.title||'',why:r.why||prev.why||''};}
+  });
+  return {checklist,relatedSections:Object.values(relMap)};
+}
+
+async function doChecklist(){
+  if(!CURSUB||!CURSUB.section){toast('Match a spec section first.','err');return false;}
+  if(cfg.provider==='anthropic' && !cfg.key){toast('Add your Anthropic API key in Settings first.','err');switchTab('settings');return false;}
+  if(cfg.provider!=='anthropic' && !cfg.localModel){toast('Set your local model in Settings first.','err');switchTab('settings');return false;}
+  const btn=$('checklistBtn'); btn.disabled=true; $('runReviewBtn').disabled=true;
+  $('checklistProg').classList.remove('hidden'); const bar=$('checklistProg').firstElementChild; bar.style.width='30%';
+  $('checklistStatus').innerHTML='<span class="spinner"></span> Reading spec section + related sections…';
+  const t0=Date.now();
+  try{
+    const related=findRelatedSections(CURSUB.section,SPEC);
+    bar.style.width='55%';
+    $('checklistStatus').innerHTML='<span class="spinner"></span> Distilling requirements checklist…';
+    const cl=await buildChecklist(SPEC,CURSUB.section,related,CURSUB.extraction);
+    bar.style.width='100%';
+    CURSUB.checklist=cl;
+    const rec={baseNumber:CURSUB.parsed.baseNumber||'',fileName:CURSUB.parsed.name,
+      sectionCode:CURSUB.section.sectionCode,sectionTitle:CURSUB.section.title,
+      checklist:cl.checklist,relatedSections:cl.relatedSections,
+      specName:SPEC.name,createdAt:new Date().toISOString()};
+    if(CURSUB.checklistRecordId) rec.id=CURSUB.checklistRecordId;
+    try{ CURSUB.checklistRecordId=await put('checklists',rec); }catch(e){}
+    $('checklistProg').classList.add('hidden'); bar.style.width='0';
+    $('checklistStatus').textContent=`${cl.checklist.length} requirement(s)${cl.relatedSections.length?`, ${cl.relatedSections.length} related section(s)`:''} in ${((Date.now()-t0)/1000).toFixed(1)}s — saved to Checklists; the review uses this.`;
+    renderChecklist(cl,$('checklistResult'),CURSUB.checklistRecordId);
+    toast('Checklist built','ok');
+    return true;
+  }catch(e){
+    $('checklistProg').classList.add('hidden');
+    $('checklistStatus').innerHTML='<span style="color:var(--bad)">Error: '+esc(e.message)+'</span>';
+    toast('Checklist failed: '+e.message,'err');
+    return false;
+  }finally{ btn.disabled=false; $('runReviewBtn').disabled=!(CURSUB&&CURSUB.section); }
+}
+
+const CL_TYPES=['Submittal','Product','Performance','Quality','Execution','Other'];
+function renderChecklist(cl,host,recId){
+  const items=cl.checklist||[], rels=cl.relatedSections||[];
+  const groups={}; items.forEach(it=>{const t=CL_TYPES.includes(it.type)?it.type:'Other';(groups[t]=groups[t]||[]).push(it);});
+  let html=`<div class="card" style="margin-bottom:0">
+    <div class="actionbar" style="background:rgba(163,113,247,.08);border-color:var(--q);color:#d7c4f7">
+      <span style="font-size:16px">✔️</span>
+      <span>${items.length} requirement(s) to verify${rels.length?` · ${rels.length} related section(s)`:''}</span>
+      <span class="spacer" style="flex:1"></span>
+      <button class="btn ghost sm" data-cl-doc="${recId}">Export Word</button>
+      <button class="btn ghost sm" data-cl-md="${recId}" style="margin-left:6px">Export MD</button>
+    </div>`;
+  if(rels.length) html+=`<div style="margin:4px 0 12px;display:flex;gap:6px;flex-wrap:wrap">`+rels.map(r=>`<span class="ref" title="${esc(r.why||'')}">${esc(r.sectionCode)}${r.title?' — '+esc(r.title):''}</span>`).join('')+`</div>`;
+  CL_TYPES.forEach(t=>{ if(!groups[t])return;
+    html+=`<h2 style="font-size:13px;margin:14px 0 8px">${t} <span class="muted">(${groups[t].length})</span></h2>`;
+    html+=groups[t].map(it=>`<div class="finding">
+      <div class="top"><span class="pill q">${esc(it.type||'Other')}</span>${it.specReference?`<span class="ref">spec ${esc(it.specReference)}</span>`:''}</div>
+      <div>${esc(it.requirement||'')}</div>
+      ${it.specText?`<div class="specquote"><div class="sqbody">“${esc(it.specText)}”</div></div>`:''}
+    </div>`).join('');
+  });
+  html+= items.length?'':'<div class="muted">No requirements returned.</div>';
+  html+='</div>';
+  host.innerHTML=html;
+}
+
+/* ---------- checklist export + saved list/view ---------- */
+function checklistToMarkdown(rec){
+  let md=`# Review checklist — ${rec.sectionCode||''} ${rec.sectionTitle||''}\n\n`;
+  if(rec.fileName) md+=`**Submittal:** ${rec.fileName}\n`;
+  if((rec.relatedSections||[]).length) md+=`**Related sections:** ${rec.relatedSections.map(r=>r.sectionCode+(r.title?(' '+r.title):'')).join('; ')}\n`;
+  md+='\n';
+  CL_TYPES.forEach(t=>{const items=(rec.checklist||[]).filter(i=>(CL_TYPES.includes(i.type)?i.type:'Other')===t);if(!items.length)return;
+    md+=`## ${t}\n`;
+    items.forEach(it=>{md+=`- [ ] ${it.requirement||''}${it.specReference?` _(spec ${it.specReference})_`:''}${it.specText?`\n  - “${it.specText.replace(/\s+/g,' ').trim()}”`:''}\n`;});
+    md+='\n';
+  });
+  return md;
+}
+function checklistToDocHtml(rec){
+  let body='';
+  CL_TYPES.forEach(t=>{const items=(rec.checklist||[]).filter(i=>(CL_TYPES.includes(i.type)?i.type:'Other')===t);if(!items.length)return;
+    body+=`<h2>${t} (${items.length})</h2>`;
+    body+=items.map(it=>`<div style="margin:0 0 10px;padding:8px 11px;border:1px solid #ccc;border-left:4px solid #6c3fb5">
+      <p style="margin:0 0 4px"><b>&#9744;</b> ${esc(it.requirement||'')}${it.specReference?` <span style="color:#666">(spec ${esc(it.specReference)})</span>`:''}</p>
+      ${it.specText?`<p style="margin:5px 0 0;padding:6px 10px;border-left:3px solid #2d7dd2;background:#eef4fb;font-style:italic;color:#333">&#8220;${esc(it.specText)}&#8221;</p>`:''}
+    </div>`).join('');
+  });
+  const rel=(rec.relatedSections||[]).length?`<p><b>Related sections:</b> ${esc(rec.relatedSections.map(r=>r.sectionCode+(r.title?(' '+r.title):'')).join('; '))}</p>`:'';
+  return `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="utf-8">
+<title>Review checklist ${esc(rec.sectionCode||'')}</title>
+<style>body{font-family:Calibri,Arial,sans-serif;font-size:11pt;color:#1a1a1a}h1{font-size:17pt;margin:0 0 6px}h2{font-size:13pt;border-bottom:1px solid #ccc;padding-bottom:3px;margin:18px 0 8px}</style></head><body>
+<h1>Review checklist &#8212; ${esc(rec.sectionCode||'')} ${esc(rec.sectionTitle||'')}</h1>
+${rec.fileName?`<p style="color:#555">Submittal: ${esc(rec.fileName)}</p>`:''}
+${rel}
+${body||'<p>No items.</p>'}
+</body></html>`;
+}
+async function getChecklist(id){const all=await getAll('checklists');return all.find(x=>x.id===id);}
+async function exportChecklistDoc(id){const r=await getChecklist(id);if(r)download((r.baseNumber||'submittal')+'-checklist.doc',checklistToDocHtml(r),'application/msword');}
+async function exportChecklistMd(id){const r=await getChecklist(id);if(r)download((r.baseNumber||'submittal')+'-checklist.md',checklistToMarkdown(r),'text/markdown');}
+async function viewChecklist(id){const r=await getChecklist(id);if(!r)return;renderChecklist({checklist:r.checklist,relatedSections:r.relatedSections},$('checklistViewHost'),r.id);$('checklistViewHost').scrollIntoView({behavior:'smooth',block:'start'});}
+async function refreshChecklists(){
+  const all=await getAll('checklists');
+  const host=$('checklistList');
+  if(!all.length){host.innerHTML='<div class="empty">No checklists yet. Build one in Step 2 on the Review tab.</div>';$('checklistViewHost').innerHTML='';return;}
+  const q=($('checklistSearch').value||'').toLowerCase();
+  all.sort((a,b)=>(b.createdAt||'').localeCompare(a.createdAt||''));
+  let any=false;
+  let out='<table><thead><tr><th>Section / Submittal</th><th>Items</th><th>Related</th><th>Built</th><th></th></tr></thead><tbody>';
+  for(const r of all){
+    const blob=((r.sectionCode||'')+' '+(r.sectionTitle||'')+' '+(r.fileName||'')+' '+(r.baseNumber||'')).toLowerCase();
+    if(q&&!blob.includes(q)) continue; any=true;
+    out+=`<tr>
+      <td><b>${esc(r.sectionCode||'')}</b> ${esc(r.sectionTitle||'')}<div class="muted" style="font-size:11px">${esc(r.fileName||'')}</div></td>
+      <td>${(r.checklist||[]).length}</td>
+      <td class="muted">${(r.relatedSections||[]).length}</td>
+      <td class="muted">${esc(new Date(r.createdAt).toLocaleString())}</td>
+      <td style="white-space:nowrap"><a class="link" data-viewcl="${r.id}">View</a> · <a class="link" data-cl-doc="${r.id}">Word</a> · <a class="link" data-cl-md="${r.id}">MD</a> · <a class="link" data-delcl="${r.id}">Delete</a></td>
+    </tr>`;
+  }
+  out+='</tbody></table>';
+  host.innerHTML=any?out:'<div class="empty">No match.</div>';
 }
 
 /* ===================================================================== */
@@ -579,7 +1314,8 @@ async function ingestSpec(file){
     name:($('specName').value.trim())||file.name.replace(/\.pdf$/i,''),
     issueDate:$('specDate').value.trim()||'',
     fileName:file.name, numPages, chars, sectionCount:count,
-    createdAt:new Date().toISOString(), sections
+    createdAt:new Date().toISOString(), sections,
+    pdfBlob:file // stored so the spec PDF can be opened in the side-by-side viewer
   };
   const id=await put('specs',rec); rec.id=id;
   SPEC=rec;
@@ -587,6 +1323,8 @@ async function ingestSpec(file){
   $('specStatus').textContent=`Done — ${count} sections from ${numPages} pages in ${((Date.now()-t0)/1000).toFixed(1)}s.`;
   toast(`Spec loaded: ${count} sections`,'ok');
   await refreshSpecUI(); updateSpecBadge(); renderSectionList();
+  // if a submittal is already open in the viewer, make the freshly-loaded spec available in the toggle now
+  if(CURSUB) viewerRegisterSpec(CURSUB.section);
 }
 
 async function refreshSpecUI(){
@@ -621,6 +1359,130 @@ function updateSpecBadge(){
 }
 
 /* ===================================================================== */
+/*  PDF VIEWER (side panel)                                                */
+/* ===================================================================== */
+const VIEWER={doc:null,numPages:0,page:1,scale:1,fit:true,rendering:false,queued:false,
+  which:'submittal',                          // which document is currently shown
+  sources:{submittal:null,spec:null},         // each: {blob, fname}
+  pages:{submittal:1,spec:1},                 // remembered page per document
+  cache:{submittal:null,spec:null}};          // loaded pdf.js doc per document (avoids re-parsing on toggle)
+function viewerResetSources(){
+  VIEWER.sources={submittal:null,spec:null};
+  VIEWER.cache={submittal:null,spec:null};
+  VIEWER.pages={submittal:1,spec:1};
+  VIEWER.which='submittal';
+}
+/* Register one side of the toggle. blob is a File/Blob; startPage optionally jumps there on first open. */
+function viewerSetSource(which,blob,fname,startPage){
+  VIEWER.sources[which]={blob,fname:fname||''};
+  VIEWER.cache[which]=null; // force a fresh load for this side
+  if(startPage) VIEWER.pages[which]=startPage;
+  else if(!VIEWER.pages[which]) VIEWER.pages[which]=1;
+  updateViewerToggle();
+}
+/* Make the in-use spec available as the "Spec" document (jumps to the matched section's page). */
+function viewerRegisterSpec(section){
+  if(SPEC&&SPEC.pdfBlob){
+    const pg=(section&&section.page)?section.page:1;
+    viewerSetSource('spec',SPEC.pdfBlob,SPEC.fileName||SPEC.name||'Spec',pg);
+  }else{ VIEWER.sources.spec=null; VIEWER.cache.spec=null; updateViewerToggle(); }
+}
+function updateViewerToggle(){
+  const tg=$('pdfDocToggle'); if(!tg) return;
+  const hasSub=!!VIEWER.sources.submittal, hasSpec=!!VIEWER.sources.spec;
+  // visible whenever a submittal is loaded; the Spec button is disabled (with a hint) until a spec PDF is available
+  tg.style.display=hasSub?'flex':'none';
+  const sub=$('pdfDocSub'),sp=$('pdfDocSpec');
+  sub.disabled=!hasSub; sp.disabled=!hasSpec;
+  sp.title=hasSpec?'View the spec document'
+    :(SPEC?'Spec PDF not stored — re-load the Project Manual on the Project Spec tab to view it here'
+          :'No spec loaded — load the Project Manual on the Project Spec tab');
+  sub.classList.toggle('docactive',VIEWER.which==='submittal');
+  sp.classList.toggle('docactive',VIEWER.which==='spec');
+}
+
+function applyWide(){
+  const on=$('tab-review').classList.contains('split') && $('tab-review').classList.contains('active');
+  document.querySelector('main').classList.toggle('wide',on);
+}
+function showSplit(on){
+  $('tab-review').classList.toggle('split',on);
+  $('pdfPanel').classList.toggle('hidden',!on);
+  applyWide();
+}
+function viewerShowEmpty(msg){
+  VIEWER.doc=null;VIEWER.numPages=0;
+  $('pdfCanvas').classList.add('hidden');
+  const e=$('pdfEmpty');e.textContent=msg||'No document loaded.';e.classList.remove('hidden');
+  $('pdfPgCount').textContent='/ 0';$('pdfPageInp').value='1';
+}
+function viewerClear(){showSplit(false);viewerResetSources();viewerShowEmpty();$('pdfFname').textContent='';updateViewerToggle();}
+
+/* Load the submittal as the primary document (and reset any prior spec source). */
+function viewerLoad(source,fname){
+  viewerResetSources();
+  viewerSetSource('submittal',source,fname);
+  return viewerOpen('submittal');
+}
+
+/* Render whichever registered document `which` points to (loading + caching its pdf.js doc). */
+async function viewerOpen(which){
+  const src=VIEWER.sources[which];
+  if(!src){ updateViewerToggle(); return; }
+  VIEWER.which=which;
+  showSplit(true);
+  $('pdfEmpty').classList.add('hidden');
+  $('pdfFname').textContent=src.fname||'';
+  updateViewerToggle();
+  try{
+    let doc=VIEWER.cache[which];
+    if(!doc){
+      const data=(src.blob instanceof Blob)?await src.blob.arrayBuffer():src.blob;
+      doc=await pdfjsLib.getDocument({data}).promise;
+      VIEWER.cache[which]=doc;
+    }
+    VIEWER.doc=doc;VIEWER.numPages=doc.numPages;VIEWER.fit=true;
+    let p=Math.max(1,Math.min(doc.numPages,VIEWER.pages[which]||1));
+    $('pdfPgCount').textContent='/ '+doc.numPages;
+    $('pdfCanvas').classList.remove('hidden');
+    viewerGoto(p);
+  }catch(e){ viewerShowEmpty('Could not load PDF: '+e.message); }
+}
+
+/* Switch the toggle to a document; no-op if that side isn't available. */
+function viewerSwitch(which){ if(VIEWER.sources[which]) viewerOpen(which); }
+
+function viewerGoto(n){
+  if(!VIEWER.doc) return;
+  n=Math.max(1,Math.min(VIEWER.numPages,n|0));
+  VIEWER.page=n;VIEWER.pages[VIEWER.which]=n;$('pdfPageInp').value=n;$('pdfScroll').scrollTop=0;
+  viewerRender();
+}
+
+async function viewerRender(){
+  if(!VIEWER.doc) return;
+  if(VIEWER.rendering){VIEWER.queued=true;return;}
+  VIEWER.rendering=true;
+  try{
+    const page=await VIEWER.doc.getPage(VIEWER.page);
+    const avail=$('pdfScroll').clientWidth-28; // 14px padding each side
+    const base=page.getViewport({scale:1});
+    let cssScale=VIEWER.fit?(avail/base.width):VIEWER.scale;
+    if(!Number.isFinite(cssScale)||cssScale<=0) cssScale=1;
+    VIEWER.scale=cssScale; // remember effective scale so zoom continues from fit
+    const dpr=window.devicePixelRatio||1;
+    const vp=page.getViewport({scale:cssScale*dpr});
+    const canvas=$('pdfCanvas'),ctx=canvas.getContext('2d',{alpha:false});
+    canvas.width=Math.ceil(vp.width);canvas.height=Math.ceil(vp.height);
+    canvas.style.width=Math.floor(vp.width/dpr)+'px';
+    canvas.style.height=Math.floor(vp.height/dpr)+'px';
+    await page.render({canvasContext:ctx,viewport:vp}).promise;
+  }catch(e){/* render race on rapid nav — next render wins */}
+  finally{ VIEWER.rendering=false; if(VIEWER.queued){VIEWER.queued=false;viewerRender();} }
+}
+function viewerZoom(factor){if(!VIEWER.doc)return;VIEWER.fit=false;VIEWER.scale=Math.max(0.2,Math.min(5,VIEWER.scale*factor));viewerRender();}
+
+/* ===================================================================== */
 /*  SUBMITTAL + REVIEW                                                     */
 /* ===================================================================== */
 function showParsedSubmittal(file){
@@ -628,6 +1490,18 @@ function showParsedSubmittal(file){
   CURSUB={file,parsed};
   $('subParsed').classList.remove('hidden');
   $('reviewResult').innerHTML='';
+  // reset Step 1 extraction + Step 2 checklist state for the new submittal
+  CURSUB.extraction=null;
+  CURSUB.extractionRecordId=null;
+  CURSUB.checklist=null;
+  CURSUB.checklistRecordId=null;
+  $('extractResult').innerHTML='';
+  $('extractStatus').textContent='';
+  $('checklistResult').innerHTML='';
+  $('checklistStatus').textContent='';
+  $('visionMode').value=cfg.visionMode;
+  $('maxTokPage').value=cfg.maxTokensPage;
+  viewerLoad(file,file.name); // show the PDF in the side panel right away
   const sizeMB=(file.size/1048576).toFixed(1);
   $('subMeta').innerHTML=[
     ['File',esc(parsed.name)],
@@ -653,8 +1527,10 @@ function showParsedSubmittal(file){
     mi.innerHTML=`<div class="warnbox">Couldn't auto-match section <b>${parsed.ok?parsed.sectionCode:parsed.raw}</b> in the loaded spec. Pick it manually:</div>
       <select id="manualSec"><option value="">— choose section —</option>${opts}</select>`;
     $('runReviewBtn').disabled=true;
-    setTimeout(()=>{$('manualSec').onchange=e=>{const c=e.target.value;CURSUB.section=c?SPEC.sections[c]:null;$('runReviewBtn').disabled=!c;};},0);
+    setTimeout(()=>{$('manualSec').onchange=e=>{const c=e.target.value;CURSUB.section=c?SPEC.sections[c]:null;$('runReviewBtn').disabled=!c;viewerRegisterSpec(CURSUB.section);};},0);
   }
+  // make the spec document available in the viewer toggle (jumps to the matched section's page)
+  viewerRegisterSpec(CURSUB.section);
   // resubmittal hint
   showResubmittalHint(parsed.baseNumber,parsed.revision);
 }
@@ -678,15 +1554,30 @@ async function runReview(){
   if(!CURSUB||!CURSUB.section){toast('No spec section matched.','err');return;}
   if(cfg.provider==='anthropic' && !cfg.key){toast('Add your Anthropic API key in Settings first.','err');switchTab('settings');return;}
   const btn=$('runReviewBtn'); btn.disabled=true;
-  $('reviewProg').classList.remove('hidden');
-  const bar=$('reviewProg').firstElementChild; bar.style.width='35%';
-  $('reviewStatus').innerHTML='<span class="spinner"></span> Building request…';
   try{
+    // Step 1 — make sure the submittal has been read page-by-page; the review runs against that.
+    if(!CURSUB.extraction){
+      $('reviewStatus').innerHTML='<span class="spinner"></span> Extracting submittal info first…';
+      const ok=await doExtract();
+      if(!ok){ btn.disabled=false; return; }
+      btn.disabled=true;
+    }
+    // Step 2 — make sure the requirements checklist is built; the review uses it as guidance.
+    if(!CURSUB.checklist){
+      $('reviewStatus').innerHTML='<span class="spinner"></span> Building requirements checklist first…';
+      const ok=await doChecklist();
+      if(!ok){ btn.disabled=false; return; }
+      btn.disabled=true;
+    }
+    $('reviewProg').classList.remove('hidden');
+    const bar=$('reviewProg').firstElementChild; bar.style.width='35%';
+    $('reviewStatus').innerHTML='<span class="spinner"></span> Building request…';
     const prior=CURSUB.priorReview?CURSUB.priorReview.findings:null;
     bar.style.width='55%';
     const provLabel=cfg.provider==='anthropic'?(cfg.model):(cfg.localModel+' (local)');
     $('reviewStatus').innerHTML='<span class="spinner"></span> '+esc(provLabel)+' is reviewing the submittal…';
-    const result=await runModel(SPEC,CURSUB.section,CURSUB,prior,4000);
+    // higher cap for cloud models (long, image-aware reviews); local models stay modest to fit context
+    const result=await runModel(SPEC,CURSUB.section,CURSUB,prior,cfg.provider==='anthropic'?cfg.reviewMaxTokens:4000);
     bar.style.width='100%';
     const rec={
       baseNumber:CURSUB.parsed.baseNumber, code:CURSUB.parsed.code6,
@@ -698,7 +1589,12 @@ async function runReview(){
       summary:result.summary||'', recommendedAction:result.recommendedAction||'',
       findings:Array.isArray(result.findings)?result.findings:[],
       priorComments:Array.isArray(result.priorComments)?result.priorComments:[],
-      isResubmittal:!!(prior&&prior.length)
+      isResubmittal:!!(prior&&prior.length),
+      extractionOverview:CURSUB.extraction?CURSUB.extraction.overview:'',
+      extractionPages:CURSUB.extraction?CURSUB.extraction.pages.length:0,
+      extractionId:CURSUB.extractionRecordId||null,
+      checklistId:CURSUB.checklistRecordId||null,
+      pdfBlob:CURSUB.file // stored so the Review Log can reopen it in the viewer (a File is a Blob)
     };
     const id=await put('reviews',rec); rec.id=id;
     $('reviewStatus').textContent='Review saved to log.';
@@ -725,7 +1621,8 @@ function renderReview(rec,host,scroll){
       <span style="font-size:18px">●</span>
       <span>Recommended action: ${esc(rec.recommendedAction||'—')}</span>
       <span class="spacer" style="flex:1"></span>
-      <button class="btn ghost sm" data-export-md="${rec.id}">Export</button>
+      <button class="btn ghost sm" data-export-doc="${rec.id}">Export Word</button>
+      <button class="btn ghost sm" data-export-md="${rec.id}" style="margin-left:6px">Export MD</button>
     </div>
     <div class="meta-grid">
       <div class="m"><div class="k">Section</div><div class="v">${rec.sectionCode}</div></div>
@@ -751,21 +1648,76 @@ function renderReview(rec,host,scroll){
     html+=`<h2 style="font-size:14px;margin:18px 0 10px">Findings</h2>`;
   }
 
-  html+= rec.findings.length? rec.findings.map(f=>`<div class="finding">
+  html+= rec.findings.length? rec.findings.map((f,i)=>{
+    const pg=parseInt(f.page,10), hasPg=Number.isFinite(pg)&&pg>0;
+    return `<div class="finding"${hasPg?` data-finding-page="${pg}" data-finding-idx="${i}"`:''}>
       <div class="top">
         <span class="pill ${sevClass(f.severity)}">${esc(f.severity||'—')}</span>
         <span class="cat">${esc(f.category||'')}</span>
         ${f.specReference?`<span class="ref">spec ${esc(f.specReference)}</span>`:''}
+        ${hasPg?`<span class="pg" title="Jump to page ${pg}">p.${pg}</span>`:''}
       </div>
       <div>${esc(f.description||'')}</div>
       ${f.location?`<div class="loc">↳ ${esc(f.location)}</div>`:''}
-    </div>`).join('') : '<div class="muted">No findings returned.</div>';
+      ${(f.specText||f.specReference)?`<div class="specquote">
+        <div class="sqhead">📋 Spec ${esc(f.specReference||rec.sectionCode||'')}${rec.id!=null?` · <a class="link" data-locate="${rec.id}:${i}">view in spec ↗</a>`:''}</div>
+        ${f.specText?`<div class="sqbody">“${esc(f.specText)}”</div>`:''}
+      </div>`:''}
+    </div>`;}).join('') : '<div class="muted">No findings returned.</div>';
 
   html+=`<div class="muted" style="margin-top:16px;font-size:11.5px">Reviewed ${new Date(rec.date).toLocaleString()} · ${esc(rec.model)} · spec "${esc(rec.specName||'')}"</div>`;
   html+='</div>';
   host.innerHTML=html;
   if(scroll) host.scrollIntoView({behavior:'smooth',block:'start'});
 }
+
+/* ---------- "view in spec": open the real spec section, highlight the cited text ---------- */
+/* Build a whitespace-tolerant regex from the first words of a quote so it matches PDF-extracted
+   text even when spacing/line-breaks differ from what the model copied. */
+function flexRegex(str,maxWords){
+  const words=String(str||'').trim().split(/\s+/).slice(0,maxWords||14)
+    .map(w=>w.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).filter(Boolean);
+  if(!words.length) return null;
+  try{return new RegExp(words.join('\\s+'),'i');}catch(e){return null;}
+}
+function highlightInText(text,finding){
+  // try the verbatim spec quote first, then fall back to the clause reference token
+  let re=finding.specText?flexRegex(finding.specText):null;
+  let m=re?text.match(re):null;
+  if(!m && finding.specReference){
+    const ref=finding.specReference.split(/[,;]| and | through /i)[0].trim();
+    const rre=flexRegex(ref,4); if(rre) m=text.match(rre);
+  }
+  if(!m) return {html:esc(text),matched:false};
+  const s=m.index,e=s+m[0].length;
+  return {html:esc(text.slice(0,s))+'<mark id="specHit">'+esc(text.slice(s,e))+'</mark>'+esc(text.slice(e)),matched:true};
+}
+async function openSpecLocate(reviewId,findingIdx){
+  const reviews=await getAll('reviews'); const rec=reviews.find(r=>r.id===reviewId); if(!rec) return;
+  const f=rec.findings[findingIdx]; if(!f) return;
+  const specs=await getAll('specs');
+  const specRec=specs.find(s=>s.id===rec.specVersionId)||SPEC;
+  const section=(specRec&&specRec.sections)?specRec.sections[rec.code]:null;
+  const ttl=$('specModalTitle'), body=$('specModalBody');
+  const findingCard=`<div class="finding" style="margin-bottom:14px;cursor:default">
+      <div class="top"><span class="pill ${sevClass(f.severity)}">${esc(f.severity||'—')}</span>
+        <span class="cat">${esc(f.category||'')}</span>
+        ${f.specReference?`<span class="ref">spec ${esc(f.specReference)}</span>`:''}</div>
+      <div>${esc(f.description||'')}</div>
+      ${f.specText?`<div class="specquote" style="margin-top:8px"><div class="sqbody">“${esc(f.specText)}”</div></div>`:''}
+    </div>`;
+  if(!section){
+    ttl.innerHTML=`${esc(rec.sectionCode||'')} — ${esc(rec.sectionTitle||'')}`;
+    body.innerHTML=findingCard+`<div class="warnbox">The spec version this review ran against isn't loaded anymore, so the original section text can't be shown. The cited spec wording above is preserved from the review.</div>`;
+  }else{
+    ttl.innerHTML=`${esc(section.sectionCode)} — ${esc(section.title)} <span class="muted" style="font-weight:400">· ${esc(specRec.name||'')} · p.${section.page}</span>`;
+    const {html,matched}=highlightInText(section.text||'',f);
+    body.innerHTML=findingCard+`<div class="muted" style="margin:0 0 8px">Specification section text${matched?' — cited passage highlighted':' (couldn’t pinpoint the exact line; full section shown)'}:</div><div class="specfull">${html}</div>`;
+  }
+  $('specModal').classList.remove('hidden');
+  const hit=$('specHit'); if(hit) setTimeout(()=>hit.scrollIntoView({block:'center'}),30);
+}
+function closeSpecModal(){ $('specModal').classList.add('hidden'); }
 
 /* ===================================================================== */
 /*  LOG                                                                    */
@@ -813,6 +1765,19 @@ async function viewReview(id){
   if(!rec)return;
   switchTab('review');
   $('subParsed').classList.add('hidden');
+  CURSUB=null;
+  if(rec.pdfBlob){
+    viewerLoad(rec.pdfBlob,rec.fileName);
+    // offer the spec version this review was run against, if its PDF was stored
+    if(rec.specVersionId!=null){
+      const specRec=(await getAll('specs')).find(s=>s.id===rec.specVersionId);
+      if(specRec&&specRec.pdfBlob){
+        const sec=specRec.sections&&specRec.sections[rec.code];
+        viewerSetSource('spec',specRec.pdfBlob,specRec.fileName||specRec.name||'Spec',(sec&&sec.page)||1);
+      }
+    }
+  }
+  else{ showSplit(true); viewerShowEmpty('PDF not stored for this review.'); $('pdfFname').textContent=rec.fileName||''; }
   renderReview(rec,$('reviewResult'),true);
 }
 
@@ -824,17 +1789,65 @@ function reviewToMarkdown(r){
   md+=`**Recommended action:** ${r.recommendedAction||'—'}\n`;
   md+=`**Reviewed:** ${new Date(r.date).toLocaleString()}  |  **Model:** ${r.model}  |  **Spec:** ${r.specName||''}\n\n`;
   md+=`## Summary\n${r.summary||''}\n\n`;
+  if(r.extractionOverview){md+=`## Submittal overview (extracted, ${r.extractionPages||0} pages read)\n${r.extractionOverview}\n\n`;}
   if(r.isResubmittal&&r.priorComments&&r.priorComments.length){
     md+=`## Prior comments — addressed?\n`;
     r.priorComments.forEach(p=>{md+=`- **[${p.status||'—'}]** ${p.prior||''}\n  - ${p.explanation||''}\n`;});
     md+='\n';
   }
   md+=`## Findings (${r.findings.length})\n`;
-  r.findings.forEach((f,i)=>{md+=`${i+1}. **[${f.severity||'—'}]** ${f.category?f.category+' — ':''}${f.description||''}${f.specReference?` _(spec ${f.specReference})_`:''}${f.location?`\n   - ↳ ${f.location}`:''}\n`;});
+  r.findings.forEach((f,i)=>{const pg=parseInt(f.page,10),hasPg=Number.isFinite(pg)&&pg>0;md+=`${i+1}. **[${f.severity||'—'}]** ${f.category?f.category+' — ':''}${f.description||''}${f.specReference?` _(spec ${f.specReference})_`:''}${hasPg?` _(p.${pg})_`:''}${f.location?`\n   - ↳ ${f.location}`:''}${f.specText?`\n   - 📋 Spec text: “${f.specText.replace(/\s+/g,' ').trim()}”`:''}\n`;});
   return md;
 }
 function download(name,text,mime){const b=new Blob([text],{type:mime||'text/plain'});const u=URL.createObjectURL(b);const a=document.createElement('a');a.href=u;a.download=name;a.click();URL.revokeObjectURL(u);}
 async function exportMd(id){const all=await getAll('reviews');const r=all.find(x=>x.id===id);if(r)download(r.baseNumber+(r.revision?('-'+String(r.revision).padStart(2,'0')):'')+'-review.md',reviewToMarkdown(r),'text/markdown');}
+
+/* ---------- Word (.doc) export — HTML document Word opens natively ---------- */
+function reviewToDocHtml(r){
+  const counts={Deviation:0,Minor:0,Question:0,Compliant:0};
+  r.findings.forEach(f=>{const k=(f.severity||'').replace(/^./,c=>c.toUpperCase());if(counts[k]!=null)counts[k]++;});
+  const sevColor=s=>{s=sevClass(s);return s==='dev'?'#c0392b':s==='minor'?'#b9770e':s==='q'?'#6c3fb5':'#1e8449';};
+  const actColor=()=>{const a=actionClass(r.recommendedAction);return a==='approved'?'#1e8449':a==='noted'?'#b9770e':'#c0392b';};
+  const findings=r.findings.map(f=>{
+    const pg=parseInt(f.page,10),hasPg=Number.isFinite(pg)&&pg>0;
+    return `<div style="margin:0 0 14px;padding:10px 12px;border:1px solid #ccc;border-left:4px solid ${sevColor(f.severity)}">
+      <p style="margin:0 0 5px"><b style="color:${sevColor(f.severity)}">${esc(f.severity||'—')}</b>&nbsp;&nbsp;<b>${esc(f.category||'')}</b>${f.specReference?`&nbsp;&nbsp;<span style="color:#666">(spec ${esc(f.specReference)})</span>`:''}${hasPg?`&nbsp;&nbsp;<span style="color:#666">[p.${pg}]</span>`:''}</p>
+      <p style="margin:0 0 4px">${esc(f.description||'')}</p>
+      ${f.location?`<p style="margin:0;color:#666;font-size:10pt">&#8627; ${esc(f.location)}</p>`:''}
+      ${f.specText?`<p style="margin:7px 0 0;padding:7px 11px;border-left:3px solid #2d7dd2;background:#eef4fb;font-style:italic;color:#333">Spec ${esc(f.specReference||'')}: &#8220;${esc(f.specText)}&#8221;</p>`:''}
+    </div>`;}).join('')||'<p>No findings returned.</p>';
+  let prior='';
+  if(r.isResubmittal&&r.priorComments&&r.priorComments.length){
+    prior='<h2>Prior comments &#8212; addressed?</h2>'+r.priorComments.map(p=>`<div style="margin:0 0 10px;padding:8px 11px;border:1px solid #ccc"><p style="margin:0 0 4px"><b>[${esc(p.status||'—')}]</b> ${esc(p.prior||'')}</p><p style="margin:0">${esc(p.explanation||'')}</p></div>`).join('');
+  }
+  return `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="utf-8">
+<title>Submittal Review ${esc(r.sectionCode)}</title>
+<style>
+body{font-family:Calibri,Arial,sans-serif;font-size:11pt;color:#1a1a1a}
+h1{font-size:17pt;margin:0 0 4px}
+h2{font-size:13pt;border-bottom:1px solid #ccc;padding-bottom:3px;margin:20px 0 8px}
+table.meta{border-collapse:collapse;margin:10px 0;width:100%}
+table.meta td{border:1px solid #ccc;padding:4px 8px;font-size:10.5pt}
+table.meta td.k{background:#f2f2f2;font-weight:bold;width:120px}
+</style></head><body>
+<h1>Submittal Review &#8212; ${esc(r.sectionCode)} ${esc(r.sectionTitle)}</h1>
+<p style="font-size:13pt;margin:0 0 12px"><b style="color:${actColor()}">Recommended action: ${esc(r.recommendedAction||'—')}</b></p>
+<table class="meta">
+  <tr><td class="k">Submittal</td><td colspan="3">${esc(r.fileName)}</td></tr>
+  <tr><td class="k">Base number</td><td>${esc(r.baseNumber)}</td><td class="k">Revision</td><td>${r.revision?String(r.revision).padStart(2,'0'):'—'}</td></tr>
+  <tr><td class="k">Type</td><td>${esc(r.submittalType||'—')}</td><td class="k">Findings</td><td>${r.findings.length}</td></tr>
+  <tr><td class="k">Reviewed</td><td>${esc(new Date(r.date).toLocaleString())}</td><td class="k">Model</td><td>${esc(r.model||'')}</td></tr>
+  <tr><td class="k">Spec</td><td colspan="3">${esc(r.specName||'')}</td></tr>
+</table>
+<p>${counts.Deviation} Deviation &#183; ${counts.Minor} Minor &#183; ${counts.Question} Question &#183; ${counts.Compliant} Compliant</p>
+<h2>Summary</h2><p>${esc(r.summary||'')}</p>
+${r.extractionOverview?`<h2>Submittal overview (extracted)</h2><p>${esc(r.extractionOverview)}</p>`:''}
+${prior}
+<h2>Findings (${r.findings.length})</h2>
+${findings}
+</body></html>`;
+}
+async function exportDoc(id){const all=await getAll('reviews');const r=all.find(x=>x.id===id);if(r)download(r.baseNumber+(r.revision?('-'+String(r.revision).padStart(2,'0')):'')+'-review.doc',reviewToDocHtml(r),'application/msword');}
 async function exportAllCsv(){
   const all=await getAll('reviews');
   if(!all.length){toast('No reviews to export.','err');return;}
@@ -851,7 +1864,10 @@ async function exportAllCsv(){
 function switchTab(name){
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active',b.dataset.tab===name));
   document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('active',t.id==='tab-'+name));
+  applyWide(); // full-width only while the split review tab is showing
   if(name==='log') refreshLog();
+  if(name==='extractions') refreshExtractions();
+  if(name==='checklists') refreshChecklists();
 }
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>switchTab(b.dataset.tab));
 document.body.addEventListener('click',e=>{
@@ -860,9 +1876,28 @@ document.body.addEventListener('click',e=>{
   const ds=e.target.closest('[data-delspec]'); if(ds){delSpec(+ds.dataset.delspec);return;}
   const vr=e.target.closest('[data-viewrev]'); if(vr){viewReview(+vr.dataset.viewrev);return;}
   const dr=e.target.closest('[data-delrev]'); if(dr){if(confirm('Delete this review?'))del('reviews',+dr.dataset.delrev).then(refreshLog);return;}
+  const ed=e.target.closest('[data-export-doc]'); if(ed){exportDoc(+ed.dataset.exportDoc);return;}
   const em=e.target.closest('[data-export-md]'); if(em){exportMd(+em.dataset.exportMd);return;}
+  const xd=e.target.closest('[data-ext-doc]'); if(xd){ exportExtractionDoc(+xd.dataset.extDoc); return; }
+  const xm=e.target.closest('[data-ext-md]'); if(xm){ exportExtractionMd(+xm.dataset.extMd); return; }
+  const ve=e.target.closest('[data-viewext]'); if(ve){ viewExtraction(+ve.dataset.viewext); return; }
+  const de=e.target.closest('[data-delext]'); if(de){ if(confirm('Delete this saved extraction?')) del('extractions',+de.dataset.delext).then(refreshExtractions); return; }
+  const cd=e.target.closest('[data-cl-doc]'); if(cd){ exportChecklistDoc(+cd.dataset.clDoc); return; }
+  const cm=e.target.closest('[data-cl-md]'); if(cm){ exportChecklistMd(+cm.dataset.clMd); return; }
+  const vc=e.target.closest('[data-viewcl]'); if(vc){ viewChecklist(+vc.dataset.viewcl); return; }
+  const dc=e.target.closest('[data-delcl]'); if(dc){ if(confirm('Delete this saved checklist?')) del('checklists',+dc.dataset.delcl).then(refreshChecklists); return; }
+  const lo=e.target.closest('[data-locate]'); if(lo){const [rid,fi]=lo.dataset.locate.split(':');openSpecLocate(+rid,+fi);return;}
+  const fp=e.target.closest('[data-finding-page]'); if(fp){
+    const pg=parseInt(fp.dataset.findingPage,10);
+    if(pg){ if($('pdfPanel').classList.contains('hidden')) showSplit(true);
+      // findings cite submittal pages — make sure that's the active document before jumping
+      if(VIEWER.which!=='submittal'&&VIEWER.sources.submittal){ VIEWER.pages.submittal=pg; viewerOpen('submittal'); }
+      else viewerGoto(pg);
+      document.querySelectorAll('.finding.activefind').forEach(x=>x.classList.remove('activefind')); fp.classList.add('activefind'); }
+    return;
+  }
 });
-async function useSpec(id){const all=await getAll('specs');SPEC=all.find(s=>s.id===id);await refreshSpecUI();updateSpecBadge();renderSectionList();toast('Switched active spec.','ok');}
+async function useSpec(id){const all=await getAll('specs');SPEC=all.find(s=>s.id===id);await refreshSpecUI();updateSpecBadge();renderSectionList();if(CURSUB)viewerRegisterSpec(CURSUB.section);toast('Switched active spec.','ok');}
 async function delSpec(id){if(!confirm('Delete this spec version?'))return;await del('specs',id);if(SPEC&&SPEC.id===id)SPEC=null;await refreshSpecUI();updateSpecBadge();renderSectionList();}
 
 /* drop zones */
@@ -878,9 +1913,28 @@ wireDrop('specDrop','specFile',f=>{if(!$('specName').value)$('specName').value=f
 wireDrop('subDrop','subFile',showParsedSubmittal);
 
 $('runReviewBtn').onclick=runReview;
-$('clearSubBtn').onclick=()=>{CURSUB=null;$('subParsed').classList.add('hidden');$('reviewResult').innerHTML='';$('subFile').value='';};
+$('extractBtn').onclick=doExtract;
+$('checklistBtn').onclick=doChecklist;
+$('specModalClose').onclick=closeSpecModal;
+$('specModal').addEventListener('click',e=>{if(e.target.id==='specModal')closeSpecModal();}); // click backdrop to close
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('specModal').classList.contains('hidden'))closeSpecModal();});
+$('visionMode').onchange=()=>{cfg.visionMode=$('visionMode').value;};
+$('maxTokPage').onchange=()=>{const v=parseInt($('maxTokPage').value,10);if(v>0)cfg.maxTokensPage=v;};
+$('clearSubBtn').onclick=()=>{CURSUB=null;$('subParsed').classList.add('hidden');$('reviewResult').innerHTML='';$('extractResult').innerHTML='';$('extractStatus').textContent='';$('checklistResult').innerHTML='';$('checklistStatus').textContent='';$('reviewStatus').textContent='';$('subFile').value='';viewerClear();};
+/* pdf viewer controls */
+$('pdfPrev').onclick=()=>viewerGoto(VIEWER.page-1);
+$('pdfNext').onclick=()=>viewerGoto(VIEWER.page+1);
+$('pdfPageInp').onchange=()=>viewerGoto(parseInt($('pdfPageInp').value,10)||1);
+$('pdfZoomIn').onclick=()=>viewerZoom(1.2);
+$('pdfZoomOut').onclick=()=>viewerZoom(1/1.2);
+$('pdfFit').onclick=()=>{VIEWER.fit=true;viewerRender();};
+$('pdfDocSub').onclick=()=>viewerSwitch('submittal');
+$('pdfDocSpec').onclick=()=>viewerSwitch('spec');
+let _rzTimer; window.addEventListener('resize',()=>{clearTimeout(_rzTimer);_rzTimer=setTimeout(()=>{if(VIEWER.fit)viewerRender();},150);});
 $('secSearch').oninput=renderSectionList;
 $('logSearch').oninput=refreshLog;
+$('extractSearch').oninput=refreshExtractions;
+$('checklistSearch').oninput=refreshChecklists;
 $('exportAllBtn').onclick=exportAllCsv;
 
 /* settings */
@@ -936,14 +1990,28 @@ $('saveSettings').onclick=()=>{
   cfg.key=$('apiKey').value.trim();
   cfg.model=$('model').value;
   cfg.pdfLimit=parseFloat($('pdfLimit').value)||20;
+  cfg.reviewMaxTokens=parseInt($('reviewMaxTokens').value,10)||16000;
   cfg.prompt=$('promptTpl').value;
+  cfg.pageSystem=$('pageSystemTpl').value;
+  cfg.pagePrompt=$('pagePromptTpl').value;
+  cfg.synthSystem=$('synthSystemTpl').value;
+  cfg.synthPromptTpl=$('synthPromptTpl').value;
+  cfg.checklistPromptTpl=$('checklistPromptTpl').value;
   cfg.localUrl=$('localUrl').value.trim()||$('localUrl').placeholder;
   cfg.localModel=$('localModel').value.trim();
   cfg.numCtx=parseInt($('numCtx').value,10)||32768;
+  cfg.localVision=$('localVision').checked;
   if($('apiKeyLocal').value.trim()) cfg.key=$('apiKeyLocal').value.trim(); // reuse key store for local bearer if provided
   $('settingsStatus').textContent='Saved.';toast('Settings saved','ok');
 };
 $('resetPrompt').onclick=()=>{$('promptTpl').value=DEFAULT_PROMPT;cfg.prompt=DEFAULT_PROMPT;};
+$('resetStep1Prompts').onclick=()=>{
+  $('pageSystemTpl').value=DEFAULT_PAGE_SYSTEM;cfg.pageSystem=DEFAULT_PAGE_SYSTEM;
+  $('pagePromptTpl').value=DEFAULT_PAGE_PROMPT;cfg.pagePrompt=DEFAULT_PAGE_PROMPT;
+  $('synthSystemTpl').value=DEFAULT_SYNTH_SYSTEM;cfg.synthSystem=DEFAULT_SYNTH_SYSTEM;
+  $('synthPromptTpl').value=DEFAULT_SYNTH_PROMPT;cfg.synthPromptTpl=DEFAULT_SYNTH_PROMPT;
+};
+$('resetChecklistPrompt').onclick=()=>{$('checklistPromptTpl').value=DEFAULT_CHECKLIST_PROMPT;cfg.checklistPromptTpl=DEFAULT_CHECKLIST_PROMPT;};
 $('testKey').onclick=async()=>{
   const p=$('provider').value;
   $('settingsStatus').innerHTML='<span class="spinner"></span> Testing…';
@@ -975,10 +2043,19 @@ $('wipeData').onclick=async()=>{if(!confirm('Erase ALL specs and reviews from th
   $('apiKey').value=cfg.key;
   $('model').value=cfg.model;
   $('pdfLimit').value=cfg.pdfLimit;
+  $('reviewMaxTokens').value=cfg.reviewMaxTokens;
   $('localUrl').value=cfg.localUrl;
   $('localModel').value=cfg.localModel;
   $('numCtx').value=cfg.numCtx;
+  $('localVision').checked=cfg.localVision;
+  $('visionMode').value=cfg.visionMode;
+  $('maxTokPage').value=cfg.maxTokensPage;
   $('promptTpl').value=cfg.prompt;
+  $('pageSystemTpl').value=cfg.pageSystem;
+  $('pagePromptTpl').value=cfg.pagePrompt;
+  $('synthSystemTpl').value=cfg.synthSystem;
+  $('synthPromptTpl').value=cfg.synthPromptTpl;
+  $('checklistPromptTpl').value=cfg.checklistPromptTpl;
   applyProviderUI();
   DB=await openDB();
   await refreshSpecUI();
