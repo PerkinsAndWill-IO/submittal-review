@@ -112,6 +112,12 @@
   .iconbtn{background:transparent;border:1px solid var(--line);color:var(--text);border-radius:6px;padding:4px 9px;cursor:pointer;font-size:13px;line-height:1}
   .iconbtn:hover{border-color:var(--accent);background:var(--panel)}
   .iconbtn:disabled{opacity:.4;cursor:not-allowed}
+  /* segmented doc toggle (Submittal | Spec) */
+  .pdfbar .doctoggle{display:flex;gap:0;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+  .pdfbar .doctoggle .iconbtn{border:0;border-radius:0;padding:4px 10px;font-size:12px}
+  .pdfbar .doctoggle .iconbtn+ .iconbtn{border-left:1px solid var(--line)}
+  .pdfbar .doctoggle .iconbtn.docactive{background:var(--accent);color:#fff}
+  .pdfbar .doctoggle .iconbtn.docactive:hover{background:var(--accent)}
   #pdfScroll{flex:1;overflow:auto;background:#0b0e12;text-align:center;padding:14px}
   #pdfScroll canvas{max-width:100%;height:auto;box-shadow:0 2px 14px rgba(0,0,0,.5);background:#fff}
   .pdfempty{color:var(--dim);padding:40px 20px;text-align:center;font-size:13px}
@@ -229,6 +235,10 @@
        <button class="iconbtn" id="pdfZoomOut" title="Zoom out">−</button>
        <button class="iconbtn" id="pdfZoomIn" title="Zoom in">+</button>
        <button class="iconbtn" id="pdfFit" title="Fit width">Fit</button>
+     </div>
+     <div class="doctoggle" id="pdfDocToggle" style="display:none">
+       <button class="iconbtn" id="pdfDocSub" title="View the submittal">Submittal</button>
+       <button class="iconbtn" id="pdfDocSpec" title="View the spec document">Spec</button>
      </div>
      <span class="spacer"></span>
      <span class="fname" id="pdfFname"></span>
@@ -1304,7 +1314,8 @@ async function ingestSpec(file){
     name:($('specName').value.trim())||file.name.replace(/\.pdf$/i,''),
     issueDate:$('specDate').value.trim()||'',
     fileName:file.name, numPages, chars, sectionCount:count,
-    createdAt:new Date().toISOString(), sections
+    createdAt:new Date().toISOString(), sections,
+    pdfBlob:file // stored so the spec PDF can be opened in the side-by-side viewer
   };
   const id=await put('specs',rec); rec.id=id;
   SPEC=rec;
@@ -1312,6 +1323,8 @@ async function ingestSpec(file){
   $('specStatus').textContent=`Done — ${count} sections from ${numPages} pages in ${((Date.now()-t0)/1000).toFixed(1)}s.`;
   toast(`Spec loaded: ${count} sections`,'ok');
   await refreshSpecUI(); updateSpecBadge(); renderSectionList();
+  // if a submittal is already open in the viewer, make the freshly-loaded spec available in the toggle now
+  if(CURSUB) viewerRegisterSpec(CURSUB.section);
 }
 
 async function refreshSpecUI(){
@@ -1348,7 +1361,45 @@ function updateSpecBadge(){
 /* ===================================================================== */
 /*  PDF VIEWER (side panel)                                                */
 /* ===================================================================== */
-const VIEWER={doc:null,numPages:0,page:1,scale:1,fit:true,rendering:false,queued:false};
+const VIEWER={doc:null,numPages:0,page:1,scale:1,fit:true,rendering:false,queued:false,
+  which:'submittal',                          // which document is currently shown
+  sources:{submittal:null,spec:null},         // each: {blob, fname}
+  pages:{submittal:1,spec:1},                 // remembered page per document
+  cache:{submittal:null,spec:null}};          // loaded pdf.js doc per document (avoids re-parsing on toggle)
+function viewerResetSources(){
+  VIEWER.sources={submittal:null,spec:null};
+  VIEWER.cache={submittal:null,spec:null};
+  VIEWER.pages={submittal:1,spec:1};
+  VIEWER.which='submittal';
+}
+/* Register one side of the toggle. blob is a File/Blob; startPage optionally jumps there on first open. */
+function viewerSetSource(which,blob,fname,startPage){
+  VIEWER.sources[which]={blob,fname:fname||''};
+  VIEWER.cache[which]=null; // force a fresh load for this side
+  if(startPage) VIEWER.pages[which]=startPage;
+  else if(!VIEWER.pages[which]) VIEWER.pages[which]=1;
+  updateViewerToggle();
+}
+/* Make the in-use spec available as the "Spec" document (jumps to the matched section's page). */
+function viewerRegisterSpec(section){
+  if(SPEC&&SPEC.pdfBlob){
+    const pg=(section&&section.page)?section.page:1;
+    viewerSetSource('spec',SPEC.pdfBlob,SPEC.fileName||SPEC.name||'Spec',pg);
+  }else{ VIEWER.sources.spec=null; VIEWER.cache.spec=null; updateViewerToggle(); }
+}
+function updateViewerToggle(){
+  const tg=$('pdfDocToggle'); if(!tg) return;
+  const hasSub=!!VIEWER.sources.submittal, hasSpec=!!VIEWER.sources.spec;
+  // visible whenever a submittal is loaded; the Spec button is disabled (with a hint) until a spec PDF is available
+  tg.style.display=hasSub?'flex':'none';
+  const sub=$('pdfDocSub'),sp=$('pdfDocSpec');
+  sub.disabled=!hasSub; sp.disabled=!hasSpec;
+  sp.title=hasSpec?'View the spec document'
+    :(SPEC?'Spec PDF not stored — re-load the Project Manual on the Project Spec tab to view it here'
+          :'No spec loaded — load the Project Manual on the Project Spec tab');
+  sub.classList.toggle('docactive',VIEWER.which==='submittal');
+  sp.classList.toggle('docactive',VIEWER.which==='spec');
+}
 
 function applyWide(){
   const on=$('tab-review').classList.contains('split') && $('tab-review').classList.contains('active');
@@ -1365,26 +1416,46 @@ function viewerShowEmpty(msg){
   const e=$('pdfEmpty');e.textContent=msg||'No document loaded.';e.classList.remove('hidden');
   $('pdfPgCount').textContent='/ 0';$('pdfPageInp').value='1';
 }
-function viewerClear(){showSplit(false);viewerShowEmpty();$('pdfFname').textContent='';}
+function viewerClear(){showSplit(false);viewerResetSources();viewerShowEmpty();$('pdfFname').textContent='';updateViewerToggle();}
 
-async function viewerLoad(source,fname){
+/* Load the submittal as the primary document (and reset any prior spec source). */
+function viewerLoad(source,fname){
+  viewerResetSources();
+  viewerSetSource('submittal',source,fname);
+  return viewerOpen('submittal');
+}
+
+/* Render whichever registered document `which` points to (loading + caching its pdf.js doc). */
+async function viewerOpen(which){
+  const src=VIEWER.sources[which];
+  if(!src){ updateViewerToggle(); return; }
+  VIEWER.which=which;
   showSplit(true);
   $('pdfEmpty').classList.add('hidden');
-  $('pdfFname').textContent=fname||'';
+  $('pdfFname').textContent=src.fname||'';
+  updateViewerToggle();
   try{
-    const data=(source instanceof Blob)?await source.arrayBuffer():source;
-    const doc=await pdfjsLib.getDocument({data}).promise;
-    VIEWER.doc=doc;VIEWER.numPages=doc.numPages;VIEWER.page=1;VIEWER.fit=true;
+    let doc=VIEWER.cache[which];
+    if(!doc){
+      const data=(src.blob instanceof Blob)?await src.blob.arrayBuffer():src.blob;
+      doc=await pdfjsLib.getDocument({data}).promise;
+      VIEWER.cache[which]=doc;
+    }
+    VIEWER.doc=doc;VIEWER.numPages=doc.numPages;VIEWER.fit=true;
+    let p=Math.max(1,Math.min(doc.numPages,VIEWER.pages[which]||1));
     $('pdfPgCount').textContent='/ '+doc.numPages;
     $('pdfCanvas').classList.remove('hidden');
-    viewerGoto(1);
+    viewerGoto(p);
   }catch(e){ viewerShowEmpty('Could not load PDF: '+e.message); }
 }
+
+/* Switch the toggle to a document; no-op if that side isn't available. */
+function viewerSwitch(which){ if(VIEWER.sources[which]) viewerOpen(which); }
 
 function viewerGoto(n){
   if(!VIEWER.doc) return;
   n=Math.max(1,Math.min(VIEWER.numPages,n|0));
-  VIEWER.page=n;$('pdfPageInp').value=n;$('pdfScroll').scrollTop=0;
+  VIEWER.page=n;VIEWER.pages[VIEWER.which]=n;$('pdfPageInp').value=n;$('pdfScroll').scrollTop=0;
   viewerRender();
 }
 
@@ -1456,8 +1527,10 @@ function showParsedSubmittal(file){
     mi.innerHTML=`<div class="warnbox">Couldn't auto-match section <b>${parsed.ok?parsed.sectionCode:parsed.raw}</b> in the loaded spec. Pick it manually:</div>
       <select id="manualSec"><option value="">— choose section —</option>${opts}</select>`;
     $('runReviewBtn').disabled=true;
-    setTimeout(()=>{$('manualSec').onchange=e=>{const c=e.target.value;CURSUB.section=c?SPEC.sections[c]:null;$('runReviewBtn').disabled=!c;};},0);
+    setTimeout(()=>{$('manualSec').onchange=e=>{const c=e.target.value;CURSUB.section=c?SPEC.sections[c]:null;$('runReviewBtn').disabled=!c;viewerRegisterSpec(CURSUB.section);};},0);
   }
+  // make the spec document available in the viewer toggle (jumps to the matched section's page)
+  viewerRegisterSpec(CURSUB.section);
   // resubmittal hint
   showResubmittalHint(parsed.baseNumber,parsed.revision);
 }
@@ -1693,7 +1766,17 @@ async function viewReview(id){
   switchTab('review');
   $('subParsed').classList.add('hidden');
   CURSUB=null;
-  if(rec.pdfBlob) viewerLoad(rec.pdfBlob,rec.fileName);
+  if(rec.pdfBlob){
+    viewerLoad(rec.pdfBlob,rec.fileName);
+    // offer the spec version this review was run against, if its PDF was stored
+    if(rec.specVersionId!=null){
+      const specRec=(await getAll('specs')).find(s=>s.id===rec.specVersionId);
+      if(specRec&&specRec.pdfBlob){
+        const sec=specRec.sections&&specRec.sections[rec.code];
+        viewerSetSource('spec',specRec.pdfBlob,specRec.fileName||specRec.name||'Spec',(sec&&sec.page)||1);
+      }
+    }
+  }
   else{ showSplit(true); viewerShowEmpty('PDF not stored for this review.'); $('pdfFname').textContent=rec.fileName||''; }
   renderReview(rec,$('reviewResult'),true);
 }
@@ -1806,12 +1889,15 @@ document.body.addEventListener('click',e=>{
   const lo=e.target.closest('[data-locate]'); if(lo){const [rid,fi]=lo.dataset.locate.split(':');openSpecLocate(+rid,+fi);return;}
   const fp=e.target.closest('[data-finding-page]'); if(fp){
     const pg=parseInt(fp.dataset.findingPage,10);
-    if(pg){ if($('pdfPanel').classList.contains('hidden')) showSplit(true); viewerGoto(pg);
+    if(pg){ if($('pdfPanel').classList.contains('hidden')) showSplit(true);
+      // findings cite submittal pages — make sure that's the active document before jumping
+      if(VIEWER.which!=='submittal'&&VIEWER.sources.submittal){ VIEWER.pages.submittal=pg; viewerOpen('submittal'); }
+      else viewerGoto(pg);
       document.querySelectorAll('.finding.activefind').forEach(x=>x.classList.remove('activefind')); fp.classList.add('activefind'); }
     return;
   }
 });
-async function useSpec(id){const all=await getAll('specs');SPEC=all.find(s=>s.id===id);await refreshSpecUI();updateSpecBadge();renderSectionList();toast('Switched active spec.','ok');}
+async function useSpec(id){const all=await getAll('specs');SPEC=all.find(s=>s.id===id);await refreshSpecUI();updateSpecBadge();renderSectionList();if(CURSUB)viewerRegisterSpec(CURSUB.section);toast('Switched active spec.','ok');}
 async function delSpec(id){if(!confirm('Delete this spec version?'))return;await del('specs',id);if(SPEC&&SPEC.id===id)SPEC=null;await refreshSpecUI();updateSpecBadge();renderSectionList();}
 
 /* drop zones */
@@ -1842,6 +1928,8 @@ $('pdfPageInp').onchange=()=>viewerGoto(parseInt($('pdfPageInp').value,10)||1);
 $('pdfZoomIn').onclick=()=>viewerZoom(1.2);
 $('pdfZoomOut').onclick=()=>viewerZoom(1/1.2);
 $('pdfFit').onclick=()=>{VIEWER.fit=true;viewerRender();};
+$('pdfDocSub').onclick=()=>viewerSwitch('submittal');
+$('pdfDocSpec').onclick=()=>viewerSwitch('spec');
 let _rzTimer; window.addEventListener('resize',()=>{clearTimeout(_rzTimer);_rzTimer=setTimeout(()=>{if(VIEWER.fit)viewerRender();},150);});
 $('secSearch').oninput=renderSectionList;
 $('logSearch').oninput=refreshLog;
