@@ -375,6 +375,13 @@
         <div><label>Context window (num_ctx — Ollama only)</label><input type="text" id="numCtx" value="32768"></div>
         <div id="openaiKeyWrap" class="hidden"><label>API key (if your server requires one)</label><input type="password" id="apiKeyLocal" placeholder="optional"></div>
       </div>
+      <div class="row" style="margin-top:14px">
+        <div>
+          <label>Max review output tokens (local)</label>
+          <input type="text" id="localReviewMaxTokens" value="8000">
+          <div class="muted" style="margin-top:5px">Caps how many findings the local model can output before the response is cut off (was fixed at 4000). Raise for longer reviews on capable models (e.g. 8000–16000 for Gemma 3 27B). Must fit inside your context window alongside the input.</div>
+        </div>
+      </div>
       <details style="margin-top:6px"><summary>Setup &amp; CORS help</summary>
         <div class="muted" style="margin-top:8px;line-height:1.7">
         <b>Ollama:</b> install from ollama.com, then pull any model — e.g. <code>ollama pull qwen2.5:7b</code> (or <code>llama3.1</code>, <code>gemma3:4b</code>) and <code>ollama serve</code>. Set <b>Model name</b> to that tag, or click <b>Detect installed models</b>.<br>
@@ -505,6 +512,9 @@ const cfg={
   // Non-streaming fetch, so keep <= ~16000 to avoid HTTP timeouts.
   get reviewMaxTokens(){return parseInt(localStorage.getItem('sr_reviewmaxtok')||'16000',10)},
   set reviewMaxTokens(v){localStorage.setItem('sr_reviewmaxtok',String(v))},
+  // max review/checklist output tokens for LOCAL models (was hard-coded to 4000). Raise for more findings on capable models.
+  get localReviewMaxTokens(){return parseInt(localStorage.getItem('sr_localreviewmaxtok')||'8000',10)},
+  set localReviewMaxTokens(v){localStorage.setItem('sr_localreviewmaxtok',String(v))},
   // provider: 'anthropic' | 'ollama' | 'openai' — default to local (LM Studio) so a shared copy works out of the box
   get provider(){return localStorage.getItem('sr_provider')||'openai'},
   set provider(v){localStorage.setItem('sr_provider',v)},
@@ -1160,7 +1170,7 @@ function checklistPrompt(spec,section,related,extraction){
 async function buildChecklist(spec,section,related,extraction){
   const prov=cfg.provider;
   const prompt=checklistPrompt(spec,section,related,extraction);
-  const maxTok=prov==='anthropic'?cfg.reviewMaxTokens:4000;
+  const maxTok=prov==='anthropic'?cfg.reviewMaxTokens:cfg.localReviewMaxTokens;
   let result;
   if(prov==='ollama') result=await callOllama(prompt,maxTok,null);
   else if(prov==='openai') result=await callOpenAI(prompt,maxTok,null,CHECKLIST_SCHEMA);
@@ -1577,7 +1587,7 @@ async function runReview(){
     const provLabel=cfg.provider==='anthropic'?(cfg.model):(cfg.localModel+' (local)');
     $('reviewStatus').innerHTML='<span class="spinner"></span> '+esc(provLabel)+' is reviewing the submittal…';
     // higher cap for cloud models (long, image-aware reviews); local models stay modest to fit context
-    const result=await runModel(SPEC,CURSUB.section,CURSUB,prior,cfg.provider==='anthropic'?cfg.reviewMaxTokens:4000);
+    const result=await runModel(SPEC,CURSUB.section,CURSUB,prior,cfg.provider==='anthropic'?cfg.reviewMaxTokens:cfg.localReviewMaxTokens);
     bar.style.width='100%';
     const rec={
       baseNumber:CURSUB.parsed.baseNumber, code:CURSUB.parsed.code6,
@@ -1991,6 +2001,7 @@ $('saveSettings').onclick=()=>{
   cfg.model=$('model').value;
   cfg.pdfLimit=parseFloat($('pdfLimit').value)||20;
   cfg.reviewMaxTokens=parseInt($('reviewMaxTokens').value,10)||16000;
+  cfg.localReviewMaxTokens=parseInt($('localReviewMaxTokens').value,10)||8000;
   cfg.prompt=$('promptTpl').value;
   cfg.pageSystem=$('pageSystemTpl').value;
   cfg.pagePrompt=$('pagePromptTpl').value;
@@ -2044,6 +2055,7 @@ $('wipeData').onclick=async()=>{if(!confirm('Erase ALL specs and reviews from th
   $('model').value=cfg.model;
   $('pdfLimit').value=cfg.pdfLimit;
   $('reviewMaxTokens').value=cfg.reviewMaxTokens;
+  $('localReviewMaxTokens').value=cfg.localReviewMaxTokens;
   $('localUrl').value=cfg.localUrl;
   $('localModel').value=cfg.localModel;
   $('numCtx').value=cfg.numCtx;
