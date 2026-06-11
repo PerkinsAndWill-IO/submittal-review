@@ -1,7 +1,7 @@
 {
   "name": "ai-submittal-review",
   "productName": "AI Submittal Review",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Offline AI submittal review against project specifications, powered by a local model (LM Studio / Ollama).",
   "author": "AI Submittal Review",
   "license": "MIT",
