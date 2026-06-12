@@ -712,7 +712,7 @@ async function callOllama(promptText,maxTokens,images){
   catch(e){throw new Error('Could not reach Ollama at '+base+'. Make sure it is running and that OLLAMA_ORIGINS allows this page (see Settings). ['+e.message+']');}
   if(!r.ok){let d='';try{d=(await r.json()).error||'';}catch(e){d=await r.text();}throw new Error('Ollama '+r.status+': '+d);}
   const j=await r.json();
-  return parseJSON((j.message&&j.message.content)||'');
+  return parseJSON((j.message&&j.message.content)||'',j.done_reason==='length');
 }
 
 /* JSON schema for structured local output — enums keep small models on the app's exact vocabulary */
@@ -753,7 +753,7 @@ async function callOpenAI(promptText,maxTokens,images,schema){
     let r;
     try{r=await fetch(url,{method:'POST',headers,body:JSON.stringify(body)});}
     catch(e){throw new Error('Could not reach local server at '+base+'. Check the URL and that the server allows browser (CORS) requests. ['+e.message+']');}
-    if(r.ok){const j=await r.json();return parseJSON((j.choices&&j.choices[0]&&j.choices[0].message&&j.choices[0].message.content)||'');}
+    if(r.ok){const j=await r.json();const ch=j.choices&&j.choices[0];return parseJSON((ch&&ch.message&&ch.message.content)||'',!!ch&&ch.finish_reason==='length');}
     let d='';try{const jj=await r.json();d=jj.error?(jj.error.message||JSON.stringify(jj.error)):JSON.stringify(jj);}catch(e){d=await r.text();}
     lastErr='Local '+r.status+': '+d;
     // Only step down to a simpler format if the server complained about response_format; otherwise fail fast.
@@ -762,16 +762,20 @@ async function callOpenAI(promptText,maxTokens,images,schema){
   throw new Error(lastErr);
 }
 function parseJSON(text,truncated){
+  // mark the result so callers can warn the user when the model ran out of output tokens —
+  // repairJSON below can recover a *valid* object from a *truncated* response, which would
+  // otherwise look like a complete (but short) review with no indication it was cut off.
+  const mark=obj=>{if(truncated&&obj&&typeof obj==='object')obj._truncated=true;return obj;};
   // locate the first balanced JSON object in the response (handles ```json fences and prose)
-  try{return JSON.parse(text.trim());}catch(e){}
+  try{return mark(JSON.parse(text.trim()));}catch(e){}
   let depth=0,start=text.indexOf('{'),inStr=false,esc=false;
   if(start>=0) for(let i=start;i<text.length;i++){
     const c=text[i];
     if(inStr){if(esc)esc=false;else if(c==='\\')esc=true;else if(c==='"')inStr=false;continue;}
-    if(c==='"')inStr=true;else if(c==='{')depth++;else if(c==='}'){depth--;if(depth===0){try{return JSON.parse(text.slice(start,i+1));}catch(e){}}}
+    if(c==='"')inStr=true;else if(c==='{')depth++;else if(c==='}'){depth--;if(depth===0){try{return mark(JSON.parse(text.slice(start,i+1)));}catch(e){}}}
   }
   // no balanced object closed — likely the response was cut off (max_tokens). Try to repair it.
-  if(start>=0){try{return JSON.parse(repairJSON(text.slice(start)));}catch(e){}}
+  if(start>=0){try{return mark(JSON.parse(repairJSON(text.slice(start))));}catch(e){}}
   console.warn('Unparseable model response:',text);
   throw new Error(truncated
     ? 'The review was cut off before it finished (hit the output token limit). Try a smaller submittal or a more concise prompt.'
@@ -1182,7 +1186,7 @@ async function buildChecklist(spec,section,related,extraction){
   (Array.isArray(result.relatedSections)?result.relatedSections:[]).forEach(r=>{
     if(r&&r.sectionCode){const k=String(r.sectionCode).trim();const prev=relMap[k]||{sectionCode:k};relMap[k]={sectionCode:k,title:r.title||prev.title||'',why:r.why||prev.why||''};}
   });
-  return {checklist,relatedSections:Object.values(relMap)};
+  return {checklist,relatedSections:Object.values(relMap),truncated:!!result._truncated};
 }
 
 async function doChecklist(){
@@ -1207,9 +1211,11 @@ async function doChecklist(){
     if(CURSUB.checklistRecordId) rec.id=CURSUB.checklistRecordId;
     try{ CURSUB.checklistRecordId=await put('checklists',rec); }catch(e){}
     $('checklistProg').classList.add('hidden'); bar.style.width='0';
-    $('checklistStatus').textContent=`${cl.checklist.length} requirement(s)${cl.relatedSections.length?`, ${cl.relatedSections.length} related section(s)`:''} in ${((Date.now()-t0)/1000).toFixed(1)}s — saved to Checklists; the review uses this.`;
+    $('checklistStatus').innerHTML=`${cl.checklist.length} requirement(s)${cl.relatedSections.length?`, ${cl.relatedSections.length} related section(s)`:''} in ${((Date.now()-t0)/1000).toFixed(1)}s — saved to Checklists; the review uses this.`+
+      (cl.truncated?' <span style="color:var(--warn)">⚠ output was cut off (hit the token limit) — checklist may be incomplete.</span>':'');
     renderChecklist(cl,$('checklistResult'),CURSUB.checklistRecordId);
-    toast('Checklist built','ok');
+    if(cl.truncated) toast('Checklist built, but output was cut off — raise the "Max review output tokens" setting.','err');
+    else toast('Checklist built','ok');
     return true;
   }catch(e){
     $('checklistProg').classList.add('hidden');
@@ -1604,13 +1610,19 @@ async function runReview(){
       extractionPages:CURSUB.extraction?CURSUB.extraction.pages.length:0,
       extractionId:CURSUB.extractionRecordId||null,
       checklistId:CURSUB.checklistRecordId||null,
+      truncated:!!result._truncated, // model hit its output token limit before finishing — findings list may be incomplete
       pdfBlob:CURSUB.file // stored so the Review Log can reopen it in the viewer (a File is a Blob)
     };
     const id=await put('reviews',rec); rec.id=id;
-    $('reviewStatus').textContent='Review saved to log.';
     $('reviewProg').classList.add('hidden'); bar.style.width='0';
     renderReview(rec,$('reviewResult'),true);
-    toast('Review complete','ok');
+    if(rec.truncated){
+      $('reviewStatus').innerHTML='<span style="color:var(--warn)">Review saved, but the model hit its output token limit — findings list is likely incomplete.</span>';
+      toast('Review saved, but output was cut off — raise the "Max review output tokens" setting.','err');
+    }else{
+      $('reviewStatus').textContent='Review saved to log.';
+      toast('Review complete','ok');
+    }
     refreshLog();
   }catch(e){
     $('reviewStatus').innerHTML='<span style="color:var(--bad)">Error: '+esc(e.message)+'</span>';
@@ -1627,6 +1639,7 @@ function renderReview(rec,host,scroll){
   const counts={Deviation:0,Minor:0,Question:0,Compliant:0};
   rec.findings.forEach(f=>{const k=(f.severity||'').replace(/^./,c=>c.toUpperCase());if(counts[k]!=null)counts[k]++;});
   let html=`<div class="card">
+    ${rec.truncated?`<div class="warnbox">⚠ This review was cut off before the model finished — it hit the "Max review output tokens" limit (or the local model's loaded context window). The findings below may be incomplete. Try raising the output token limit in Settings, and for local models, load the model with a larger context (e.g. <code>lms load &lt;model&gt; -c 32768</code>), or disable vision mode to leave more room for the response.</div>`:''}
     <div class="actionbar ${actionClass(rec.recommendedAction)}">
       <span style="font-size:18px">●</span>
       <span>Recommended action: ${esc(rec.recommendedAction||'—')}</span>
