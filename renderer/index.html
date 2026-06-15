@@ -402,20 +402,10 @@
     </div>
   </div>
   <div class="card">
-    <h2>Step 1 — Extraction prompts</h2>
-    <div class="desc">Used while the submittal PDF is read page-by-page (text + vision). The page number, image note, extracted text layer, and per-page descriptions are added automatically around these — edit only the wording.</div>
+    <h2>Step 1 — Extraction prompt</h2>
+    <div class="desc">Used while the submittal PDF is read page-by-page (text + vision). The page number, image note, extracted text layer, and per-page descriptions are added automatically around these — edit only the wording. Keep the <code>[ ... ]</code> section headers: they tell the app which part is the page-by-page describer and which is the whole-document overview.</div>
 
-    <label style="font-size:12.5px;color:var(--text)">Page describer — system prompt</label>
-    <textarea id="pageSystemTpl" style="width:100%;min-height:60px;margin-top:5px;background:var(--bg);border:1px solid var(--line);border-radius:7px;color:var(--text);padding:11px;font-size:12.5px;font-family:Consolas,monospace"></textarea>
-
-    <label style="font-size:12.5px;color:var(--text);display:block;margin-top:12px">Page describer — instruction</label>
-    <textarea id="pagePromptTpl" style="width:100%;min-height:120px;margin-top:5px;background:var(--bg);border:1px solid var(--line);border-radius:7px;color:var(--text);padding:11px;font-size:12.5px;font-family:Consolas,monospace"></textarea>
-
-    <label style="font-size:12.5px;color:var(--text);display:block;margin-top:12px">Overview synthesis — system prompt</label>
-    <textarea id="synthSystemTpl" style="width:100%;min-height:60px;margin-top:5px;background:var(--bg);border:1px solid var(--line);border-radius:7px;color:var(--text);padding:11px;font-size:12.5px;font-family:Consolas,monospace"></textarea>
-
-    <label style="font-size:12.5px;color:var(--text);display:block;margin-top:12px">Overview synthesis — instruction</label>
-    <textarea id="synthPromptTpl" style="width:100%;min-height:100px;margin-top:5px;background:var(--bg);border:1px solid var(--line);border-radius:7px;color:var(--text);padding:11px;font-size:12.5px;font-family:Consolas,monospace"></textarea>
+    <textarea id="step1PromptTpl" style="width:100%;min-height:300px;margin-top:5px;background:var(--bg);border:1px solid var(--line);border-radius:7px;color:var(--text);padding:11px;font-size:12.5px;font-family:Consolas,monospace"></textarea>
 
     <div style="margin-top:10px"><button class="btn ghost sm" id="resetStep1Prompts">Reset to default</button></div>
   </div>
@@ -481,6 +471,32 @@ const DEFAULT_PAGE_PROMPT=
 const DEFAULT_SYNTH_SYSTEM="You are a document analyst writing a concise executive overview of a multi-page PDF based on per-page descriptions.";
 const DEFAULT_SYNTH_PROMPT=
 `Write a short overview (4-8 sentences) explaining: what the whole document is, its purpose, who the parties are, and what it collectively establishes. Do not repeat every page; synthesize.`;
+
+/* The four Step 1 prompts above feed two different model calls (per-page describer and
+   whole-document overview), each with a system + instruction part. The Settings UI shows
+   them as ONE editable box using the [section] headers below — these helpers serialize the
+   four cfg values into that single text and parse them back out (missing sections fall back
+   to the defaults, so a mangled header just resets that one part instead of breaking Step 1). */
+const STEP1_SECTIONS=[
+  {key:'pageSystem',     label:'PAGE DESCRIBER · SYSTEM',     def:DEFAULT_PAGE_SYSTEM},
+  {key:'pagePrompt',     label:'PAGE DESCRIBER · INSTRUCTION', def:DEFAULT_PAGE_PROMPT},
+  {key:'synthSystem',    label:'OVERVIEW · SYSTEM',           def:DEFAULT_SYNTH_SYSTEM},
+  {key:'synthPromptTpl', label:'OVERVIEW · INSTRUCTION',      def:DEFAULT_SYNTH_PROMPT}
+];
+function serializeStep1(vals){
+  return STEP1_SECTIONS.map(s=>`[${s.label}]\n${(vals[s.key]!=null?vals[s.key]:s.def)}`).join('\n\n');
+}
+function parseStep1(text){
+  const out={};
+  STEP1_SECTIONS.forEach((s,i)=>{
+    // capture everything after this section's [header] up to the next known header (or end)
+    const next=STEP1_SECTIONS.slice(i+1).map(n=>n.label.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|');
+    const re=new RegExp('\\[\\s*'+s.label.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'\\s*\\]\\s*\\n?([\\s\\S]*?)(?=\\n\\s*\\[\\s*(?:'+(next||'\\0')+')\\s*\\]|$)');
+    const m=text.match(re);
+    out[s.key]=m?m[1].trim():s.def; // header missing/garbled → fall back to this section's default
+  });
+  return out;
+}
 
 /* ---- Step 2 (review checklist) prompt — editable in Settings.
    The spec section text, related sections, submittal overview, and return-format
@@ -813,8 +829,13 @@ async function buildContent(spec,section,sub,priorFindings,prov){
   const blocks=[]; let images=[];
   const isAnthropic=(prov==='anthropic');
   const sizeMB=sub.file.size/1048576;
-  const secCap=isAnthropic?120000:48000;
-  const subCap=isAnthropic?180000:48000;
+  // Caps on how much spec + submittal text reaches the review. Local was 48k each (conservative,
+  // from when Step 3 also carried page images). Step 3 is text-only when Step 1 has run (the usual
+  // path), so the budget is freed up — raise the local caps so the full Step 1 page-by-page output
+  // reaches the review instead of being truncated. NOTE: prompt + max_tokens must still fit inside
+  // the local model's loaded context window (lms load -c N) — see the Settings note.
+  const secCap=isAnthropic?120000:90000;
+  const subCap=isAnthropic?180000:140000;
   let submittalNote='';
   if(sub.extraction){
     // Step 1 already read the PDF page-by-page — feed those descriptions as the submittal content.
@@ -2016,10 +2037,11 @@ $('saveSettings').onclick=()=>{
   cfg.reviewMaxTokens=parseInt($('reviewMaxTokens').value,10)||16000;
   cfg.localReviewMaxTokens=parseInt($('localReviewMaxTokens').value,10)||8000;
   cfg.prompt=$('promptTpl').value;
-  cfg.pageSystem=$('pageSystemTpl').value;
-  cfg.pagePrompt=$('pagePromptTpl').value;
-  cfg.synthSystem=$('synthSystemTpl').value;
-  cfg.synthPromptTpl=$('synthPromptTpl').value;
+  const step1=parseStep1($('step1PromptTpl').value);
+  cfg.pageSystem=step1.pageSystem;
+  cfg.pagePrompt=step1.pagePrompt;
+  cfg.synthSystem=step1.synthSystem;
+  cfg.synthPromptTpl=step1.synthPromptTpl;
   cfg.checklistPromptTpl=$('checklistPromptTpl').value;
   cfg.localUrl=$('localUrl').value.trim()||$('localUrl').placeholder;
   cfg.localModel=$('localModel').value.trim();
@@ -2030,10 +2052,9 @@ $('saveSettings').onclick=()=>{
 };
 $('resetPrompt').onclick=()=>{$('promptTpl').value=DEFAULT_PROMPT;cfg.prompt=DEFAULT_PROMPT;};
 $('resetStep1Prompts').onclick=()=>{
-  $('pageSystemTpl').value=DEFAULT_PAGE_SYSTEM;cfg.pageSystem=DEFAULT_PAGE_SYSTEM;
-  $('pagePromptTpl').value=DEFAULT_PAGE_PROMPT;cfg.pagePrompt=DEFAULT_PAGE_PROMPT;
-  $('synthSystemTpl').value=DEFAULT_SYNTH_SYSTEM;cfg.synthSystem=DEFAULT_SYNTH_SYSTEM;
-  $('synthPromptTpl').value=DEFAULT_SYNTH_PROMPT;cfg.synthPromptTpl=DEFAULT_SYNTH_PROMPT;
+  cfg.pageSystem=DEFAULT_PAGE_SYSTEM;cfg.pagePrompt=DEFAULT_PAGE_PROMPT;
+  cfg.synthSystem=DEFAULT_SYNTH_SYSTEM;cfg.synthPromptTpl=DEFAULT_SYNTH_PROMPT;
+  $('step1PromptTpl').value=serializeStep1({});
 };
 $('resetChecklistPrompt').onclick=()=>{$('checklistPromptTpl').value=DEFAULT_CHECKLIST_PROMPT;cfg.checklistPromptTpl=DEFAULT_CHECKLIST_PROMPT;};
 $('testKey').onclick=async()=>{
@@ -2076,10 +2097,10 @@ $('wipeData').onclick=async()=>{if(!confirm('Erase ALL specs and reviews from th
   $('visionMode').value=cfg.visionMode;
   $('maxTokPage').value=cfg.maxTokensPage;
   $('promptTpl').value=cfg.prompt;
-  $('pageSystemTpl').value=cfg.pageSystem;
-  $('pagePromptTpl').value=cfg.pagePrompt;
-  $('synthSystemTpl').value=cfg.synthSystem;
-  $('synthPromptTpl').value=cfg.synthPromptTpl;
+  $('step1PromptTpl').value=serializeStep1({
+    pageSystem:cfg.pageSystem,pagePrompt:cfg.pagePrompt,
+    synthSystem:cfg.synthSystem,synthPromptTpl:cfg.synthPromptTpl
+  });
   $('checklistPromptTpl').value=cfg.checklistPromptTpl;
   applyProviderUI();
   DB=await openDB();
