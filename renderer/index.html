@@ -395,6 +395,20 @@
       </details>
     </div>
 
+    <div class="row" style="margin-top:14px">
+      <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+        <input type="checkbox" id="perItemReview" style="width:auto;margin:0">
+        Detailed per-requirement review (check each checklist item in small batches — more reliable, slower)
+      </label>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <div>
+        <label>Requirements per review call</label>
+        <input type="text" id="reviewBatchSize" value="5">
+        <div class="muted" style="margin-top:5px">When detailed review is on, the checklist is reviewed in chunks of this size — smaller chunks fit local context better but make more calls.</div>
+      </div>
+    </div>
+
     <div style="margin-top:16px;display:flex;gap:10px;align-items:center">
       <button class="btn" id="saveSettings">Save</button>
       <button class="btn ghost sm" id="testKey">Test connection</button>
@@ -561,6 +575,11 @@ const cfg={
   // Step 2 — review checklist prompt (see DEFAULT_CHECKLIST_PROMPT)
   get checklistPromptTpl(){return localStorage.getItem('sr_checklistprompt')||DEFAULT_CHECKLIST_PROMPT},
   set checklistPromptTpl(v){localStorage.setItem('sr_checklistprompt',v)},
+  // Step 3 — detailed per-requirement review (check each checklist item in small batches)
+  get perItemReview(){return localStorage.getItem('sr_peritemreview')==='1'},
+  set perItemReview(v){localStorage.setItem('sr_peritemreview',v?'1':'0')},
+  get reviewBatchSize(){return Math.max(1,parseInt(localStorage.getItem('sr_reviewbatch')||'5',10))},
+  set reviewBatchSize(v){localStorage.setItem('sr_reviewbatch',String(Math.max(1,parseInt(v,10)||5)))},
 };
 // how many submittal pages to rasterize when sending images (cost/perf cap)
 const IMG_MAX_PAGES=30, IMG_SCALE=1.6, IMG_QUALITY=0.72;
@@ -748,6 +767,19 @@ const REVIEW_SCHEMA={
   required:['summary','recommendedAction','findings']
 };
 
+/* Findings-only schema for the detailed per-requirement review (Step 3). summary +
+   recommendedAction are derived locally from the verdicts, so the model only returns findings. */
+const PERITEM_SCHEMA={
+  type:'object',
+  properties:{
+    findings:{type:'array',items:{type:'object',properties:{
+      severity:{type:'string',enum:['Deviation','Minor','Question','Compliant']},
+      category:{type:'string'},specReference:{type:'string'},specText:{type:'string'},description:{type:'string'},location:{type:'string'},page:{type:'integer'}
+    },required:['severity','description']}}
+  },
+  required:['findings']
+};
+
 /* ---------- OpenAI-compatible (LM Studio, llama.cpp, etc.) ---------- */
 async function callOpenAI(promptText,maxTokens,images,schema){
   if(!cfg.localModel) throw new Error('No model name set — open Settings, enter your model (or click “Detect installed models”).');
@@ -919,6 +951,158 @@ Respond with ONLY a JSON object, no prose outside it, in exactly this shape:
 }`;
   blocks.push({type:'text',text:prompt});
   return {blocks,promptText:prompt,images};
+}
+
+/* ===================================================================== */
+/*  STEP 3 (detailed) — PER-REQUIREMENT REVIEW                            */
+/*  Instead of one big call, walk the Step 2 checklist in small batches    */
+/*  so the model gives every requirement an explicit verdict, then a final */
+/*  catch-all pass for anything outside the checklist. Returns the SAME    */
+/*  shape as runModel so runReview's record/render code is reused as-is.   */
+/* ===================================================================== */
+
+/* The submittal content (Step 1 page descriptions), built ONCE and reused for every batch —
+   Step 3 is text-only when extraction exists, so no image rasterization happens in the loop. */
+function submittalTextForReview(sub,cap){
+  const ex=sub.extraction;
+  if(!ex) return '(no extraction available)';
+  const perPage=ex.pages.map(p=>`Page ${p.number}: ${p.description}`).join('\n\n');
+  return (`(The submittal was read page-by-page by an AI pass; the descriptions below ARE the submittal content to review. `+
+    `Page numbers are 1-based pages of the submittal PDF — cite them in your findings.)\n\n`+
+    `OVERALL SUMMARY:\n${ex.overview||''}\n\n--- PAGE-BY-PAGE DESCRIPTIONS ---\n${perPage}`).slice(0,cap);
+}
+
+/* Provider switch that returns parsed JSON (mirrors runModel). Only callOpenAI (LM Studio)
+   uses the schema for structured output; the others rely on the prompt's RETURN FORMAT block. */
+async function dispatchJSON(prompt,maxTokens,schema){
+  const prov=cfg.provider;
+  if(prov==='ollama') return callOllama(prompt,maxTokens,null);
+  if(prov==='openai') return callOpenAI(prompt,maxTokens,null,schema);
+  return callAnthropic([{type:'text',text:prompt}],maxTokens);
+}
+
+function reviewSpecBlock(section,secText){
+  return `--- PROJECT SPECIFICATION SECTION (context) ---
+Section ${section.sectionCode} — ${section.title}
+
+${secText}`;
+}
+
+/* Focused prompt for one batch of checklist requirements — one verdict per requirement. */
+function buildPerItemPrompt(section,secText,subText,batch,startIndex){
+  const reqs=batch.map((it,i)=>`${startIndex+i+1}. [${it.type||'Other'}] ${it.requirement}`+
+    `${it.specReference?` (spec ${it.specReference})`:''}`+
+    `${it.specText?`\n   Spec wording: "${it.specText}"`:''}`).join('\n');
+  return `You are reviewing a construction submittal against a SPECIFIC SET of spec requirements on behalf of the design team.
+
+For EACH numbered requirement below, decide whether the submittal satisfies it and output EXACTLY ONE finding object, in the same order:
+- severity "Compliant": the submittal clearly meets the requirement.
+- severity "Deviation": the submittal clearly fails, conflicts with, or omits the requirement.
+- severity "Minor": substantially met but with a small gap or ambiguity worth noting.
+- severity "Question": the submittal does not give enough information to tell.
+In "specText" quote the requirement's spec wording; put its reference in "specReference"; cite the submittal page in "page" when known; describe your reasoning in "description".
+
+${reviewSpecBlock(section,secText)}
+
+--- SUBMITTAL ---
+${subText}
+
+--- REQUIREMENTS TO CHECK (output exactly one finding per item, in order) ---
+${reqs}
+
+--- RETURN FORMAT ---
+Respond with ONLY a JSON object, no prose outside it:
+{"findings":[{"severity":"Compliant|Deviation|Minor|Question","category":"short label","specReference":"e.g. 2.1.A","specText":"verbatim spec wording for this requirement","description":"the verdict and why","location":"where in the submittal, if known","page":"1-based submittal page; omit if unknown"}]}
+Return exactly ${batch.length} finding object(s), one per requirement above.`;
+}
+
+/* Final pass: catch issues NOT covered by the checklist. */
+function buildCatchAllPrompt(section,secText,subText,allItems){
+  const covered=allItems.map((it,i)=>`${i+1}. ${it.requirement}`).join('\n');
+  return `You are reviewing a construction submittal against a project specification on behalf of the design team. A checklist of requirements has ALREADY been reviewed separately (listed below for context).
+
+Flag ANY additional issues, deviations, omissions, conflicts, or concerns in the submittal that are NOT already covered by those checklist requirements. Do NOT repeat items from the checklist. If you find nothing else, return {"findings":[]}.
+
+${reviewSpecBlock(section,secText)}
+
+--- SUBMITTAL ---
+${subText}
+
+--- REQUIREMENTS ALREADY CHECKED (do not repeat these) ---
+${covered}
+
+--- RETURN FORMAT ---
+Respond with ONLY a JSON object, no prose outside it:
+{"findings":[{"severity":"Deviation|Minor|Question|Compliant","category":"short label","specReference":"e.g. 2.1.A","specText":"verbatim spec wording, if applicable","description":"the finding","location":"where in the submittal, if known","page":"1-based submittal page; omit if unknown"}]}`;
+}
+
+/* Append a batch's returned findings; if the model under-returns, fill the missing tail
+   requirements with a Question verdict so every requirement is represented (full coverage). */
+function mergeBatchVerdicts(findings,batch,got){
+  const rows=Array.isArray(got)?got:[];
+  rows.forEach(f=>{if(f&&typeof f==='object')findings.push(f);});
+  for(let i=rows.length;i<batch.length;i++){
+    const it=batch[i];
+    findings.push({severity:'Question',category:it.type||'Other',
+      specReference:it.specReference||'',specText:it.specText||'',
+      description:'The model did not return a verdict for this requirement — verify manually.'});
+  }
+}
+
+/* Deterministic overall action from the verdicts (values match actionClass). */
+function rollupAction(findings){
+  const has=s=>findings.some(f=>(f.severity||'').toLowerCase().startsWith(s));
+  if(has('dev')) return 'Revise and Resubmit';
+  if(has('min')||has('q')) return 'Approved as Noted';
+  return 'Approved';
+}
+
+function buildSummary(findings,failedBatches,total){
+  const c={Compliant:0,Deviation:0,Minor:0,Question:0};
+  findings.forEach(f=>{const k=(f.severity||'').replace(/^./,x=>x.toUpperCase());if(c[k]!=null)c[k]++;});
+  let s=`Checked ${total} requirement(s): ${c.Compliant} compliant, ${c.Deviation} deviation(s), ${c.Minor} minor, ${c.Question} question(s).`;
+  if(failedBatches) s+=` ${failedBatches} batch(es) failed to auto-verify and were marked as questions.`;
+  return s;
+}
+
+async function runPerItemReview(spec,section,sub,prior,maxTokens,onProgress){
+  const items=(sub.checklist&&Array.isArray(sub.checklist.checklist))?sub.checklist.checklist:[];
+  const total=items.length;
+  const isAnthropic=cfg.provider==='anthropic';
+  const subText=submittalTextForReview(sub,isAnthropic?180000:140000);
+  // each requirement already carries its own specText, so the section is just context — cap it tighter
+  const secText=(section.text||'').slice(0,isAnthropic?120000:40000);
+  const size=cfg.reviewBatchSize;
+  const findings=[]; let anyTruncated=false, failedBatches=0;
+
+  for(let start=0;start<total;start+=size){
+    const batch=items.slice(start,start+size);
+    if(onProgress) onProgress(start,total,'batch');
+    try{
+      const res=await dispatchJSON(buildPerItemPrompt(section,secText,subText,batch,start),maxTokens,PERITEM_SCHEMA);
+      if(res&&res._truncated) anyTruncated=true;
+      mergeBatchVerdicts(findings,batch,res&&res.findings);
+    }catch(e){
+      failedBatches++;
+      // never abort the whole review — record the batch's requirements as questions
+      batch.forEach(it=>findings.push({severity:'Question',category:it.type||'Other',
+        specReference:it.specReference||'',specText:it.specText||'',
+        description:'Could not be auto-verified (review call failed: '+e.message+').'}));
+    }
+  }
+
+  // catch-all pass for issues outside the checklist (supplementary — failure is non-fatal)
+  if(onProgress) onProgress(total,total,'catchall');
+  try{
+    const extra=await dispatchJSON(buildCatchAllPrompt(section,secText,subText,items),maxTokens,PERITEM_SCHEMA);
+    if(extra&&extra._truncated) anyTruncated=true;
+    (extra&&Array.isArray(extra.findings)?extra.findings:[]).forEach(f=>{if(f&&typeof f==='object')findings.push(f);});
+  }catch(e){}
+
+  return {summary:buildSummary(findings,failedBatches,total),
+    recommendedAction:rollupAction(findings),
+    findings,
+    _truncated:anyTruncated||failedBatches>0};
 }
 
 /* ===================================================================== */
@@ -1610,11 +1794,26 @@ async function runReview(){
     const bar=$('reviewProg').firstElementChild; bar.style.width='35%';
     $('reviewStatus').innerHTML='<span class="spinner"></span> Building request…';
     const prior=CURSUB.priorReview?CURSUB.priorReview.findings:null;
-    bar.style.width='55%';
     const provLabel=cfg.provider==='anthropic'?(cfg.model):(cfg.localModel+' (local)');
-    $('reviewStatus').innerHTML='<span class="spinner"></span> '+esc(provLabel)+' is reviewing the submittal…';
     // higher cap for cloud models (long, image-aware reviews); local models stay modest to fit context
-    const result=await runModel(SPEC,CURSUB.section,CURSUB,prior,cfg.provider==='anthropic'?cfg.reviewMaxTokens:cfg.localReviewMaxTokens);
+    const maxTok=cfg.provider==='anthropic'?cfg.reviewMaxTokens:cfg.localReviewMaxTokens;
+    let result;
+    if(cfg.perItemReview && CURSUB.checklist && Array.isArray(CURSUB.checklist.checklist) && CURSUB.checklist.checklist.length){
+      // detailed mode: review each checklist requirement in small batches, then a catch-all pass
+      result=await runPerItemReview(SPEC,CURSUB.section,CURSUB,prior,maxTok,(done,total,phase)=>{
+        if(phase==='catchall'){
+          bar.style.width='95%';
+          $('reviewStatus').innerHTML='<span class="spinner"></span> Final pass: checking for issues beyond the checklist…';
+        }else{
+          bar.style.width=(10+Math.round((done/Math.max(total,1))*80))+'%';
+          $('reviewStatus').innerHTML='<span class="spinner"></span> '+esc(provLabel)+' is reviewing requirement '+Math.min(done+1,total)+' of '+total+'…';
+        }
+      });
+    }else{
+      bar.style.width='55%';
+      $('reviewStatus').innerHTML='<span class="spinner"></span> '+esc(provLabel)+' is reviewing the submittal…';
+      result=await runModel(SPEC,CURSUB.section,CURSUB,prior,maxTok);
+    }
     bar.style.width='100%';
     const rec={
       baseNumber:CURSUB.parsed.baseNumber, code:CURSUB.parsed.code6,
@@ -2047,6 +2246,8 @@ $('saveSettings').onclick=()=>{
   cfg.localModel=$('localModel').value.trim();
   cfg.numCtx=parseInt($('numCtx').value,10)||32768;
   cfg.localVision=$('localVision').checked;
+  cfg.perItemReview=$('perItemReview').checked;
+  cfg.reviewBatchSize=parseInt($('reviewBatchSize').value,10)||5;
   if($('apiKeyLocal').value.trim()) cfg.key=$('apiKeyLocal').value.trim(); // reuse key store for local bearer if provided
   $('settingsStatus').textContent='Saved.';toast('Settings saved','ok');
 };
@@ -2094,6 +2295,8 @@ $('wipeData').onclick=async()=>{if(!confirm('Erase ALL specs and reviews from th
   $('localModel').value=cfg.localModel;
   $('numCtx').value=cfg.numCtx;
   $('localVision').checked=cfg.localVision;
+  $('perItemReview').checked=cfg.perItemReview;
+  $('reviewBatchSize').value=cfg.reviewBatchSize;
   $('visionMode').value=cfg.visionMode;
   $('maxTokPage').value=cfg.maxTokensPage;
   $('promptTpl').value=cfg.prompt;
