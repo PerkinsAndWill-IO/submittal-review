@@ -777,9 +777,11 @@ function parseJSON(text,truncated){
   // no balanced object closed — likely the response was cut off (max_tokens). Try to repair it.
   if(start>=0){try{return mark(JSON.parse(repairJSON(text.slice(start))));}catch(e){}}
   console.warn('Unparseable model response:',text);
-  throw new Error(truncated
-    ? 'The review was cut off before it finished (hit the output token limit). Try a smaller submittal or a more concise prompt.'
-    : 'Could not parse a structured review from the model response.');
+  const snippet=(text||'').trim().replace(/\s+/g,' ').slice(0,220);
+  if(!snippet) throw new Error('The model returned an empty response — it likely ran out of context (the spec section + extracted pages + checklist were too large). Try a larger context window (num_ctx / load the model with a bigger -c), a smaller submittal, or fewer extraction pages.');
+  throw new Error((truncated
+    ? 'The review was cut off before it finished (hit the output token limit). Raise "Max review output tokens" in Settings, or use a smaller submittal.'
+    : 'The model replied but not as the required JSON.')+' Model said: “'+snippet+'…”');
 }
 /* Best-effort repair of JSON truncated mid-output: close any open string, drop a dangling
    trailing token, then close all still-open brackets in order. */
@@ -873,7 +875,7 @@ ${priorFindings.map((f,i)=>`${i+1}. [${f.severity}] ${f.category||''}: ${f.descr
     prompt+=`
 
 --- REVIEWER CHECKLIST (requirements distilled from the spec section${sub.checklist.relatedSections&&sub.checklist.relatedSections.length?' and the sections it references':''}) ---
-Work through this checklist: for each item, verify whether the submittal satisfies or demonstrates it, and raise a finding for anything not met, missing, or unclear. Use it to be exhaustive — do not limit findings to this list if you spot other issues.
+Use this checklist only as context to make your findings exhaustive: silently check each item against the submittal and raise a finding (in the JSON below) for anything not met, missing, or unclear. Do NOT write a walkthrough of the checklist or any prose outside the JSON. Do not limit findings to this list if you spot other issues.
 ${sub.checklist.checklist.map((it,i)=>`${i+1}. [${it.type||'Other'}] ${it.requirement}${it.specReference?` (spec ${it.specReference})`:''}`).join('\n')}`;
     if(sub.checklist.relatedSections&&sub.checklist.relatedSections.length){
       prompt+=`
