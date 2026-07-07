@@ -375,6 +375,13 @@
         <div><label>Context window (num_ctx — Ollama only)</label><input type="text" id="numCtx" value="32768"></div>
         <div id="openaiKeyWrap" class="hidden"><label>API key (if your server requires one)</label><input type="password" id="apiKeyLocal" placeholder="optional"></div>
       </div>
+      <div class="row" style="margin-top:14px">
+        <div>
+          <label>Max review output tokens (local)</label>
+          <input type="text" id="localReviewMaxTokens" value="8000">
+          <div class="muted" style="margin-top:5px">Caps how many findings the local model can output before the response is cut off (was fixed at 4000). Raise for longer reviews on capable models (e.g. 8000–16000 for Gemma 3 27B). Must fit inside your context window alongside the input.</div>
+        </div>
+      </div>
       <details style="margin-top:6px"><summary>Setup &amp; CORS help</summary>
         <div class="muted" style="margin-top:8px;line-height:1.7">
         <b>Ollama:</b> install from ollama.com, then pull any model — e.g. <code>ollama pull qwen2.5:7b</code> (or <code>llama3.1</code>, <code>gemma3:4b</code>) and <code>ollama serve</code>. Set <b>Model name</b> to that tag, or click <b>Detect installed models</b>.<br>
@@ -505,6 +512,9 @@ const cfg={
   // Non-streaming fetch, so keep <= ~16000 to avoid HTTP timeouts.
   get reviewMaxTokens(){return parseInt(localStorage.getItem('sr_reviewmaxtok')||'16000',10)},
   set reviewMaxTokens(v){localStorage.setItem('sr_reviewmaxtok',String(v))},
+  // max review/checklist output tokens for LOCAL models (was hard-coded to 4000). Raise for more findings on capable models.
+  get localReviewMaxTokens(){return parseInt(localStorage.getItem('sr_localreviewmaxtok')||'8000',10)},
+  set localReviewMaxTokens(v){localStorage.setItem('sr_localreviewmaxtok',String(v))},
   // provider: 'anthropic' | 'ollama' | 'openai' — default to local (LM Studio) so a shared copy works out of the box
   get provider(){return localStorage.getItem('sr_provider')||'openai'},
   set provider(v){localStorage.setItem('sr_provider',v)},
@@ -702,7 +712,7 @@ async function callOllama(promptText,maxTokens,images){
   catch(e){throw new Error('Could not reach Ollama at '+base+'. Make sure it is running and that OLLAMA_ORIGINS allows this page (see Settings). ['+e.message+']');}
   if(!r.ok){let d='';try{d=(await r.json()).error||'';}catch(e){d=await r.text();}throw new Error('Ollama '+r.status+': '+d);}
   const j=await r.json();
-  return parseJSON((j.message&&j.message.content)||'');
+  return parseJSON((j.message&&j.message.content)||'',j.done_reason==='length');
 }
 
 /* JSON schema for structured local output — enums keep small models on the app's exact vocabulary */
@@ -743,7 +753,7 @@ async function callOpenAI(promptText,maxTokens,images,schema){
     let r;
     try{r=await fetch(url,{method:'POST',headers,body:JSON.stringify(body)});}
     catch(e){throw new Error('Could not reach local server at '+base+'. Check the URL and that the server allows browser (CORS) requests. ['+e.message+']');}
-    if(r.ok){const j=await r.json();return parseJSON((j.choices&&j.choices[0]&&j.choices[0].message&&j.choices[0].message.content)||'');}
+    if(r.ok){const j=await r.json();const ch=j.choices&&j.choices[0];return parseJSON((ch&&ch.message&&ch.message.content)||'',!!ch&&ch.finish_reason==='length');}
     let d='';try{const jj=await r.json();d=jj.error?(jj.error.message||JSON.stringify(jj.error)):JSON.stringify(jj);}catch(e){d=await r.text();}
     lastErr='Local '+r.status+': '+d;
     // Only step down to a simpler format if the server complained about response_format; otherwise fail fast.
@@ -752,20 +762,26 @@ async function callOpenAI(promptText,maxTokens,images,schema){
   throw new Error(lastErr);
 }
 function parseJSON(text,truncated){
+  // mark the result so callers can warn the user when the model ran out of output tokens —
+  // repairJSON below can recover a *valid* object from a *truncated* response, which would
+  // otherwise look like a complete (but short) review with no indication it was cut off.
+  const mark=obj=>{if(truncated&&obj&&typeof obj==='object')obj._truncated=true;return obj;};
   // locate the first balanced JSON object in the response (handles ```json fences and prose)
-  try{return JSON.parse(text.trim());}catch(e){}
+  try{return mark(JSON.parse(text.trim()));}catch(e){}
   let depth=0,start=text.indexOf('{'),inStr=false,esc=false;
   if(start>=0) for(let i=start;i<text.length;i++){
     const c=text[i];
     if(inStr){if(esc)esc=false;else if(c==='\\')esc=true;else if(c==='"')inStr=false;continue;}
-    if(c==='"')inStr=true;else if(c==='{')depth++;else if(c==='}'){depth--;if(depth===0){try{return JSON.parse(text.slice(start,i+1));}catch(e){}}}
+    if(c==='"')inStr=true;else if(c==='{')depth++;else if(c==='}'){depth--;if(depth===0){try{return mark(JSON.parse(text.slice(start,i+1)));}catch(e){}}}
   }
   // no balanced object closed — likely the response was cut off (max_tokens). Try to repair it.
-  if(start>=0){try{return JSON.parse(repairJSON(text.slice(start)));}catch(e){}}
+  if(start>=0){try{return mark(JSON.parse(repairJSON(text.slice(start))));}catch(e){}}
   console.warn('Unparseable model response:',text);
-  throw new Error(truncated
-    ? 'The review was cut off before it finished (hit the output token limit). Try a smaller submittal or a more concise prompt.'
-    : 'Could not parse a structured review from the model response.');
+  const snippet=(text||'').trim().replace(/\s+/g,' ').slice(0,220);
+  if(!snippet) throw new Error('The model returned an empty response — it likely ran out of context (the spec section + extracted pages + checklist were too large). Try a larger context window (num_ctx / load the model with a bigger -c), a smaller submittal, or fewer extraction pages.');
+  throw new Error((truncated
+    ? 'The review was cut off before it finished (hit the output token limit). Raise "Max review output tokens" in Settings, or use a smaller submittal.'
+    : 'The model replied but not as the required JSON.')+' Model said: “'+snippet+'…”');
 }
 /* Best-effort repair of JSON truncated mid-output: close any open string, drop a dangling
    trailing token, then close all still-open brackets in order. */
@@ -859,7 +875,7 @@ ${priorFindings.map((f,i)=>`${i+1}. [${f.severity}] ${f.category||''}: ${f.descr
     prompt+=`
 
 --- REVIEWER CHECKLIST (requirements distilled from the spec section${sub.checklist.relatedSections&&sub.checklist.relatedSections.length?' and the sections it references':''}) ---
-Work through this checklist: for each item, verify whether the submittal satisfies or demonstrates it, and raise a finding for anything not met, missing, or unclear. Use it to be exhaustive — do not limit findings to this list if you spot other issues.
+Use this checklist only as context to make your findings exhaustive: silently check each item against the submittal and raise a finding (in the JSON below) for anything not met, missing, or unclear. Do NOT write a walkthrough of the checklist or any prose outside the JSON. Do not limit findings to this list if you spot other issues.
 ${sub.checklist.checklist.map((it,i)=>`${i+1}. [${it.type||'Other'}] ${it.requirement}${it.specReference?` (spec ${it.specReference})`:''}`).join('\n')}`;
     if(sub.checklist.relatedSections&&sub.checklist.relatedSections.length){
       prompt+=`
@@ -1160,7 +1176,7 @@ function checklistPrompt(spec,section,related,extraction){
 async function buildChecklist(spec,section,related,extraction){
   const prov=cfg.provider;
   const prompt=checklistPrompt(spec,section,related,extraction);
-  const maxTok=prov==='anthropic'?cfg.reviewMaxTokens:4000;
+  const maxTok=prov==='anthropic'?cfg.reviewMaxTokens:cfg.localReviewMaxTokens;
   let result;
   if(prov==='ollama') result=await callOllama(prompt,maxTok,null);
   else if(prov==='openai') result=await callOpenAI(prompt,maxTok,null,CHECKLIST_SCHEMA);
@@ -1172,7 +1188,7 @@ async function buildChecklist(spec,section,related,extraction){
   (Array.isArray(result.relatedSections)?result.relatedSections:[]).forEach(r=>{
     if(r&&r.sectionCode){const k=String(r.sectionCode).trim();const prev=relMap[k]||{sectionCode:k};relMap[k]={sectionCode:k,title:r.title||prev.title||'',why:r.why||prev.why||''};}
   });
-  return {checklist,relatedSections:Object.values(relMap)};
+  return {checklist,relatedSections:Object.values(relMap),truncated:!!result._truncated};
 }
 
 async function doChecklist(){
@@ -1197,9 +1213,11 @@ async function doChecklist(){
     if(CURSUB.checklistRecordId) rec.id=CURSUB.checklistRecordId;
     try{ CURSUB.checklistRecordId=await put('checklists',rec); }catch(e){}
     $('checklistProg').classList.add('hidden'); bar.style.width='0';
-    $('checklistStatus').textContent=`${cl.checklist.length} requirement(s)${cl.relatedSections.length?`, ${cl.relatedSections.length} related section(s)`:''} in ${((Date.now()-t0)/1000).toFixed(1)}s — saved to Checklists; the review uses this.`;
+    $('checklistStatus').innerHTML=`${cl.checklist.length} requirement(s)${cl.relatedSections.length?`, ${cl.relatedSections.length} related section(s)`:''} in ${((Date.now()-t0)/1000).toFixed(1)}s — saved to Checklists; the review uses this.`+
+      (cl.truncated?' <span style="color:var(--warn)">⚠ output was cut off (hit the token limit) — checklist may be incomplete.</span>':'');
     renderChecklist(cl,$('checklistResult'),CURSUB.checklistRecordId);
-    toast('Checklist built','ok');
+    if(cl.truncated) toast('Checklist built, but output was cut off — raise the "Max review output tokens" setting.','err');
+    else toast('Checklist built','ok');
     return true;
   }catch(e){
     $('checklistProg').classList.add('hidden');
@@ -1577,7 +1595,7 @@ async function runReview(){
     const provLabel=cfg.provider==='anthropic'?(cfg.model):(cfg.localModel+' (local)');
     $('reviewStatus').innerHTML='<span class="spinner"></span> '+esc(provLabel)+' is reviewing the submittal…';
     // higher cap for cloud models (long, image-aware reviews); local models stay modest to fit context
-    const result=await runModel(SPEC,CURSUB.section,CURSUB,prior,cfg.provider==='anthropic'?cfg.reviewMaxTokens:4000);
+    const result=await runModel(SPEC,CURSUB.section,CURSUB,prior,cfg.provider==='anthropic'?cfg.reviewMaxTokens:cfg.localReviewMaxTokens);
     bar.style.width='100%';
     const rec={
       baseNumber:CURSUB.parsed.baseNumber, code:CURSUB.parsed.code6,
@@ -1594,13 +1612,19 @@ async function runReview(){
       extractionPages:CURSUB.extraction?CURSUB.extraction.pages.length:0,
       extractionId:CURSUB.extractionRecordId||null,
       checklistId:CURSUB.checklistRecordId||null,
+      truncated:!!result._truncated, // model hit its output token limit before finishing — findings list may be incomplete
       pdfBlob:CURSUB.file // stored so the Review Log can reopen it in the viewer (a File is a Blob)
     };
     const id=await put('reviews',rec); rec.id=id;
-    $('reviewStatus').textContent='Review saved to log.';
     $('reviewProg').classList.add('hidden'); bar.style.width='0';
     renderReview(rec,$('reviewResult'),true);
-    toast('Review complete','ok');
+    if(rec.truncated){
+      $('reviewStatus').innerHTML='<span style="color:var(--warn)">Review saved, but the model hit its output token limit — findings list is likely incomplete.</span>';
+      toast('Review saved, but output was cut off — raise the "Max review output tokens" setting.','err');
+    }else{
+      $('reviewStatus').textContent='Review saved to log.';
+      toast('Review complete','ok');
+    }
     refreshLog();
   }catch(e){
     $('reviewStatus').innerHTML='<span style="color:var(--bad)">Error: '+esc(e.message)+'</span>';
@@ -1617,6 +1641,7 @@ function renderReview(rec,host,scroll){
   const counts={Deviation:0,Minor:0,Question:0,Compliant:0};
   rec.findings.forEach(f=>{const k=(f.severity||'').replace(/^./,c=>c.toUpperCase());if(counts[k]!=null)counts[k]++;});
   let html=`<div class="card">
+    ${rec.truncated?`<div class="warnbox">⚠ This review was cut off before the model finished — it hit the "Max review output tokens" limit (or the local model's loaded context window). The findings below may be incomplete. Try raising the output token limit in Settings, and for local models, load the model with a larger context (e.g. <code>lms load &lt;model&gt; -c 32768</code>), or disable vision mode to leave more room for the response.</div>`:''}
     <div class="actionbar ${actionClass(rec.recommendedAction)}">
       <span style="font-size:18px">●</span>
       <span>Recommended action: ${esc(rec.recommendedAction||'—')}</span>
@@ -1991,6 +2016,7 @@ $('saveSettings').onclick=()=>{
   cfg.model=$('model').value;
   cfg.pdfLimit=parseFloat($('pdfLimit').value)||20;
   cfg.reviewMaxTokens=parseInt($('reviewMaxTokens').value,10)||16000;
+  cfg.localReviewMaxTokens=parseInt($('localReviewMaxTokens').value,10)||8000;
   cfg.prompt=$('promptTpl').value;
   cfg.pageSystem=$('pageSystemTpl').value;
   cfg.pagePrompt=$('pagePromptTpl').value;
@@ -2044,6 +2070,7 @@ $('wipeData').onclick=async()=>{if(!confirm('Erase ALL specs and reviews from th
   $('model').value=cfg.model;
   $('pdfLimit').value=cfg.pdfLimit;
   $('reviewMaxTokens').value=cfg.reviewMaxTokens;
+  $('localReviewMaxTokens').value=cfg.localReviewMaxTokens;
   $('localUrl').value=cfg.localUrl;
   $('localModel').value=cfg.localModel;
   $('numCtx').value=cfg.numCtx;

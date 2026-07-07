@@ -1,3 +1,17 @@
+## [1.0.2](https://github.com/PerkinsAndWill-IO/submittal-review/compare/v1.0.1...v1.0.2) (2026-06-11)
+
+
+### Bug Fixes
+
+* token update ([b1983dd](https://github.com/PerkinsAndWill-IO/submittal-review/commit/b1983dd6e614ae852aecb62a55191a9055d09733))
+
+## [1.0.1](https://github.com/PerkinsAndWill-IO/submittal-review/compare/v1.0.0...v1.0.1) (2026-06-11)
+
+
+### Bug Fixes
+
+* release ([2e47736](https://github.com/PerkinsAndWill-IO/submittal-review/commit/2e47736aea5bda028bd5882faff67bf00a27f6ed))
+
 # 1.0.0 (2026-06-03)
 
 
