@@ -135,10 +135,29 @@
 </style>
 </head>
 <body>
+
+<!-- ============ LOGIN OVERLAY ============ -->
+<div id="loginOverlay" class="modal hidden">
+  <div class="modalcard" style="max-width:380px">
+    <div class="modalhead">Sign in — AI Submittal Review</div>
+    <div class="modalbody">
+      <label>Email</label>
+      <input type="text" id="loginEmail" autocomplete="username" placeholder="you@firm.com">
+      <label style="margin-top:12px">Password</label>
+      <input type="password" id="loginPassword" autocomplete="current-password" placeholder="••••••••">
+      <div style="margin-top:16px;display:flex;gap:10px;align-items:center">
+        <button class="btn" id="loginBtn">Sign in</button>
+        <span class="statusline" id="loginErr" style="color:var(--bad)"></span>
+      </div>
+    </div>
+  </div>
+</div>
+
 <header>
   <h1>AI Submittal Review</h1>
-  <span class="sub">technical review against project spec · local &amp; private</span>
+  <span class="sub">technical review against project spec</span>
   <span class="spacer"></span>
+  <span class="specbadge" id="userBadge" style="margin-right:8px"></span>
   <span class="specbadge" id="specBadge">No spec loaded</span>
 </header>
 <nav>
@@ -147,6 +166,7 @@
   <button data-tab="extractions">Extractions</button>
   <button data-tab="checklists">Checklists</button>
   <button data-tab="spec">Project Spec</button>
+  <button data-tab="admin" id="adminNavBtn" style="display:none">Admin</button>
   <button data-tab="settings">Settings</button>
 </nav>
 <main>
@@ -320,74 +340,23 @@
 <!-- ============ SETTINGS TAB ============ -->
 <section class="tab" id="tab-settings">
   <div class="card">
-    <h2>Model provider</h2>
-    <div class="desc">Run reviews on Anthropic's cloud, or on a local model (Ollama / LM Studio) that keeps every document on your machine.</div>
-    <label>Provider</label>
-    <select id="provider">
-      <option value="anthropic">Anthropic API (Claude — reads the PDF directly)</option>
-      <option value="ollama">Local · Ollama (e.g. Qwen, Llama, Gemma)</option>
-      <option value="openai">Local · OpenAI-compatible (LM Studio, llama.cpp…)</option>
-    </select>
-
-    <!-- Anthropic fields -->
-    <div id="provAnthropic" style="margin-top:16px">
-      <label>API key</label>
-      <input type="password" id="apiKey" placeholder="sk-ant-…">
-      <div class="row" style="margin-top:14px">
-        <div>
-          <label>Model</label>
-          <select id="model">
-            <option value="claude-opus-4-8">claude-opus-4-8 (most thorough)</option>
-            <option value="claude-sonnet-4-6" selected>claude-sonnet-4-6 (balanced — recommended)</option>
-            <option value="claude-haiku-4-5-20251001">claude-haiku-4-5 (fastest / cheapest)</option>
-          </select>
-        </div>
-        <div>
-          <label>Max submittal size sent as PDF (MB)</label>
-          <input type="text" id="pdfLimit" value="20">
-        </div>
+    <h2>Model</h2>
+    <div class="desc">Reviews run on Anthropic Claude through the server. The API key is held securely on the server — you never enter it here.</div>
+    <div class="row">
+      <div>
+        <label>Model</label>
+        <select id="model">
+          <option value="claude-opus-4-8">claude-opus-4-8 (most thorough)</option>
+          <option value="claude-sonnet-4-6" selected>claude-sonnet-4-6 (balanced — recommended)</option>
+          <option value="claude-haiku-4-5-20251001">claude-haiku-4-5 (fastest / cheapest)</option>
+        </select>
       </div>
-      <div class="row" style="margin-top:14px">
-        <div>
-          <label>Max review output tokens</label>
-          <input type="text" id="reviewMaxTokens" value="16000">
-          <div class="muted" style="margin-top:5px">Caps how many findings fit before the response is cut off. Raise if long reviews look truncated; keep ≤ 16000 (the app calls the API without streaming).</div>
-        </div>
+      <div>
+        <label>Max review output tokens</label>
+        <input type="text" id="reviewMaxTokens" value="16000">
+        <div class="muted" style="margin-top:5px">Caps how many findings fit before the response is cut off. Keep ≤ 16000 (non-streaming).</div>
       </div>
     </div>
-
-    <!-- Local fields -->
-    <div id="provLocal" class="hidden" style="margin-top:16px">
-      <div class="warnbox" id="localPdfNote">By default the app extracts the submittal's <b>text</b> and sends that — scanned/image-only submittals need OCR first. If your model is a <b>vision</b> model (e.g. llava, qwen2.5-vl, llama3.2-vision), tick the box below to send rendered page images so it can read drawings directly.</div>
-      <div class="row">
-        <div><label>Server URL</label><input type="text" id="localUrl" placeholder="http://localhost:11434"></div>
-        <div><label>Model name</label><input type="text" id="localModel" list="localModelList" autocomplete="off" placeholder="e.g. qwen2.5:7b, llama3.1, gemma3:4b"><datalist id="localModelList"></datalist></div>
-      </div>
-      <label style="display:flex;align-items:center;gap:8px;margin-top:12px;cursor:pointer">
-        <input type="checkbox" id="localVision" style="width:auto;margin:0"> This model can read images (vision) — send rendered page images
-      </label>
-      <div style="margin-top:8px;display:flex;gap:10px;align-items:center">
-        <button class="btn ghost sm" id="detectModels" type="button">↻ Detect installed models</button>
-        <span class="muted" id="detectStatus"></span>
-      </div>
-      <div id="modelChips" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px"></div>
-      <div class="row" style="margin-top:14px">
-        <div><label>Context window (num_ctx — Ollama only)</label><input type="text" id="numCtx" value="32768"></div>
-        <div id="openaiKeyWrap" class="hidden"><label>API key (if your server requires one)</label><input type="password" id="apiKeyLocal" placeholder="optional"></div>
-      </div>
-      <details style="margin-top:6px"><summary>Setup &amp; CORS help</summary>
-        <div class="muted" style="margin-top:8px;line-height:1.7">
-        <b>Ollama:</b> install from ollama.com, then pull any model — e.g. <code>ollama pull qwen2.5:7b</code> (or <code>llama3.1</code>, <code>gemma3:4b</code>) and <code>ollama serve</code>. Set <b>Model name</b> to that tag, or click <b>Detect installed models</b>.<br>
-        Because this page's address differs from Ollama's, allow it once by setting an env var and restarting Ollama:<br>
-        <code>setx OLLAMA_ORIGINS "*"</code> (Windows) — then quit Ollama from the tray and relaunch.<br>
-        <b>LM Studio:</b> easiest via its CLI (<code>lms</code>):<br>
-        <code>lms server start --cors</code> &nbsp;— starts the server on port 1234 and allows this page.<br>
-        <code>lms load &lt;your-model&gt; -c 32768</code> &nbsp;— <b>important:</b> a spec section runs ~15–20k tokens, so load the model with a large context (<code>-c</code>). The default 4096 is too small and reviews will fail with a context-length error.<br>
-        Then set Model name to the identifier shown by <code>lms ps</code> (or click <b>Detect installed models</b>). These settings reset when LM Studio restarts — re-run the two commands, or set context length + CORS in the app's GUI server settings to make them stick.
-        </div>
-      </details>
-    </div>
-
     <div style="margin-top:16px;display:flex;gap:10px;align-items:center">
       <button class="btn" id="saveSettings">Save</button>
       <button class="btn ghost sm" id="testKey">Test connection</button>
@@ -425,9 +394,46 @@
     <div style="margin-top:10px"><button class="btn ghost sm" id="resetPrompt">Reset to default</button></div>
   </div>
   <div class="card">
-    <h2>Data</h2>
-    <div class="desc">All reviews and specs live in this browser's IndexedDB.</div>
-    <button class="btn ghost sm" id="wipeData">Erase all local data</button>
+    <h2>Account</h2>
+    <div class="desc">You are signed in to a project. Data is stored on the server and shared with everyone in your project.</div>
+    <div class="muted" id="accountInfo" style="margin-bottom:10px"></div>
+    <button class="btn ghost sm" id="signOutBtn">Sign out</button>
+  </div>
+</section>
+
+<!-- ============ ADMIN TAB (admins only) ============ -->
+<section class="tab" id="tab-admin">
+  <div class="card">
+    <h2>Create project</h2>
+    <div class="desc">A project is a shared workspace. Everyone assigned to it sees the same specs, reviews, extractions, and checklists.</div>
+    <div class="row" style="align-items:flex-end">
+      <div><label>Project name</label><input type="text" id="adminProjName" placeholder="e.g. THP Bed Tower 4"></div>
+      <div style="flex:0"><button class="btn" id="adminCreateProj">Create</button></div>
+      <div style="flex:1"><span class="statusline" id="adminProjStatus"></span></div>
+    </div>
+  </div>
+  <div class="card">
+    <h2>Create user</h2>
+    <div class="desc">Add a user and assign them to a project. A temporary password is generated — share it with them; they can sign in with it.</div>
+    <div class="row" style="align-items:flex-end">
+      <div><label>Email</label><input type="text" id="adminUserEmail" placeholder="user@firm.com"></div>
+      <div style="flex:0 0 160px"><label>Role</label>
+        <select id="adminUserRole"><option value="user">user</option><option value="admin">admin</option></select>
+      </div>
+      <div style="flex:0 0 220px"><label>Project</label>
+        <select id="adminUserProject"></select>
+      </div>
+      <div style="flex:0"><button class="btn" id="adminCreateUser">Create</button></div>
+    </div>
+    <div class="statusline" id="adminUserStatus" style="margin-top:8px"></div>
+  </div>
+  <div class="card">
+    <h2>Projects</h2>
+    <div id="adminProjList"></div>
+  </div>
+  <div class="card">
+    <h2>Users</h2>
+    <div id="adminUserList"></div>
   </div>
 </section>
 
@@ -493,8 +499,8 @@ For each item, quote the EXACT spec wording it comes from (specText) and its ref
 let DB=null, SPEC=null /*current spec version*/, CURSUB=null /*parsed submittal*/;
 const $=id=>document.getElementById(id);
 const cfg={
-  get key(){return localStorage.getItem('sr_key')||''},
-  set key(v){localStorage.setItem('sr_key',v)},
+  // provider is always Anthropic on the web (calls go through the server proxy /api/anthropic).
+  get provider(){return 'anthropic'},
   get model(){return localStorage.getItem('sr_model')||'claude-sonnet-4-6'},
   set model(v){localStorage.setItem('sr_model',v)},
   get prompt(){return localStorage.getItem('sr_prompt')||DEFAULT_PROMPT},
@@ -505,18 +511,6 @@ const cfg={
   // Non-streaming fetch, so keep <= ~16000 to avoid HTTP timeouts.
   get reviewMaxTokens(){return parseInt(localStorage.getItem('sr_reviewmaxtok')||'16000',10)},
   set reviewMaxTokens(v){localStorage.setItem('sr_reviewmaxtok',String(v))},
-  // provider: 'anthropic' | 'ollama' | 'openai' — default to local (LM Studio) so a shared copy works out of the box
-  get provider(){return localStorage.getItem('sr_provider')||'openai'},
-  set provider(v){localStorage.setItem('sr_provider',v)},
-  get localUrl(){return localStorage.getItem('sr_localurl')|| (this.provider==='ollama'?'http://localhost:11434':'http://localhost:1234')},
-  set localUrl(v){localStorage.setItem('sr_localurl',v)},
-  get localModel(){return localStorage.getItem('sr_localmodel')||''},
-  set localModel(v){localStorage.setItem('sr_localmodel',v)},
-  get numCtx(){return parseInt(localStorage.getItem('sr_numctx')||'32768',10)},
-  set numCtx(v){localStorage.setItem('sr_numctx',String(v))},
-  // local model can read page images (vision) — sends rendered pages instead of text-only
-  get localVision(){return localStorage.getItem('sr_localvision')==='1'},
-  set localVision(v){localStorage.setItem('sr_localvision',v?'1':'0')},
   // page-by-page extraction vision mode: 'auto' | 'always' | 'never'
   get visionMode(){return localStorage.getItem('sr_visionmode')||'auto'},
   set visionMode(v){localStorage.setItem('sr_visionmode',v)},
@@ -539,36 +533,20 @@ const cfg={
 // how many submittal pages to rasterize when sending images (cost/perf cap)
 const IMG_MAX_PAGES=30, IMG_SCALE=1.6, IMG_QUALITY=0.72;
 
-/* ---------- IndexedDB ---------- */
-function openDB(){
-  return new Promise((res,rej)=>{
-    const r=indexedDB.open('submittal_review',3);
-    r.onupgradeneeded=e=>{
-      const db=e.target.result;
-      if(!db.objectStoreNames.contains('specs')) db.createObjectStore('specs',{keyPath:'id',autoIncrement:true});
-      if(!db.objectStoreNames.contains('reviews')){
-        const s=db.createObjectStore('reviews',{keyPath:'id',autoIncrement:true});
-        s.createIndex('base','baseNumber',{unique:false});
-      }
-      // v2: persist Step-1 extractions so they survive Clear / new submittal / app restart
-      if(!db.objectStoreNames.contains('extractions')){
-        const s=db.createObjectStore('extractions',{keyPath:'id',autoIncrement:true});
-        s.createIndex('base','baseNumber',{unique:false});
-      }
-      // v3: persist Step-2 review checklists
-      if(!db.objectStoreNames.contains('checklists')){
-        const s=db.createObjectStore('checklists',{keyPath:'id',autoIncrement:true});
-        s.createIndex('base','baseNumber',{unique:false});
-      }
-    };
-    r.onsuccess=e=>res(e.target.result);
-    r.onerror=e=>rej(e.target.error);
-  });
+/* ---------- server data layer (project-scoped REST) ----------
+   Same signatures as the old IndexedDB helpers, so call sites are unchanged:
+   getAll(store) -> array of records; put(store,val) -> id; del(store,key).
+   IDs are now server UUID strings (were auto-increment ints). */
+async function apiJSON(url,opts){
+  const r=await fetch(url,Object.assign({headers:{'content-type':'application/json'}},opts||{}));
+  if(r.status===401){ AUTH.user=null; showLogin(); throw new Error('Please sign in.'); }
+  if(!r.ok){ let d=''; try{d=(await r.json()).error||'';}catch(e){d=await r.text();} throw new Error(d||('HTTP '+r.status)); }
+  const t=await r.text(); return t?JSON.parse(t):null;
 }
-function tx(store,mode){return DB.transaction(store,mode).objectStore(store);}
-function put(store,val){return new Promise((res,rej)=>{const r=tx(store,'readwrite').put(val);r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error);});}
-function getAll(store){return new Promise((res,rej)=>{const r=tx(store,'readonly').getAll();r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error);});}
-function del(store,key){return new Promise((res,rej)=>{const r=tx(store,'readwrite').delete(key);r.onsuccess=()=>res();r.onerror=()=>rej(r.error);});}
+function openDB(){ return Promise.resolve(null); } // no-op — storage is server-backed now
+async function getAll(store){ return (await apiJSON('/api/data/'+store))||[]; }
+async function put(store,val){ const j=await apiJSON('/api/data/'+store,{method:'POST',body:JSON.stringify(val)}); return j&&j.id; }
+async function del(store,key){ await apiJSON('/api/data/'+store+'?id='+encodeURIComponent(key),{method:'DELETE'}); }
 
 /* ---------- helpers ---------- */
 function toast(msg,kind){const t=document.createElement('div');t.className='toast '+(kind||'');t.textContent=msg;document.body.appendChild(t);setTimeout(()=>t.remove(),3800);}
@@ -662,94 +640,21 @@ async function fileToBase64(file){
   return btoa(bin);
 }
 
-/* ---------- model dispatch ---------- */
+/* ---------- model dispatch (Anthropic only, via the server proxy) ---------- */
 async function runModel(spec,section,sub,priorFindings,maxTokens){
-  const prov=cfg.provider;
-  const {blocks,promptText,images}=await buildContent(spec,section,sub,priorFindings,prov);
-  if(prov==='ollama')  return callOllama(promptText,maxTokens,images);
-  if(prov==='openai')  return callOpenAI(promptText,maxTokens,images);
+  const {blocks}=await buildContent(spec,section,sub,priorFindings,'anthropic');
   return callAnthropic(blocks,maxTokens);
 }
 
-/* ---------- Anthropic ---------- */
+/* ---------- Anthropic (through /api/anthropic — the key lives on the server) ---------- */
 async function callAnthropic(contentBlocks,maxTokens){
-  const key=cfg.key;
-  if(!key) throw new Error('No API key set — add it in Settings.');
-  const body={model:cfg.model,max_tokens:maxTokens||8000,
-    messages:[{role:'user',content:contentBlocks}]};
-  const r=await fetch('https://api.anthropic.com/v1/messages',{
-    method:'POST',
-    headers:{'content-type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
-    body:JSON.stringify(body)
-  });
-  if(!r.ok){let detail='';try{const j=await r.json();detail=j.error?.message||JSON.stringify(j);}catch(e){detail=await r.text();}throw new Error('API '+r.status+': '+detail);}
+  const body={model:cfg.model,max_tokens:maxTokens||8000,messages:[{role:'user',content:contentBlocks}]};
+  const r=await fetch('/api/anthropic',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+  if(r.status===401){ AUTH.user=null; showLogin(); throw new Error('Please sign in.'); }
+  if(!r.ok){let detail='';try{const j=await r.json();detail=(j.error&&j.error.message)||JSON.stringify(j);}catch(e){detail=await r.text();}throw new Error('API '+r.status+': '+detail);}
   const j=await r.json();
   const text=(j.content||[]).filter(b=>b.type==='text').map(b=>b.text).join('');
   return parseJSON(text,j.stop_reason==='max_tokens');
-}
-
-/* ---------- Ollama (native /api/chat) ---------- */
-async function callOllama(promptText,maxTokens,images){
-  if(!cfg.localModel) throw new Error('No model name set — open Settings, enter your model (or click “Detect installed models”).');
-  const base=cfg.localUrl.replace(/\/+$/,'');
-  const msg={role:'user',content:promptText};
-  if(images&&images.length) msg.images=images.map(im=>im.dataUrl.split(',')[1]); // Ollama wants bare base64
-  const body={model:cfg.localModel,stream:false,format:'json',
-    messages:[msg],
-    options:{num_ctx:cfg.numCtx,temperature:0.2,num_predict:maxTokens||3500}};
-  let r;
-  try{r=await fetch(base+'/api/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});}
-  catch(e){throw new Error('Could not reach Ollama at '+base+'. Make sure it is running and that OLLAMA_ORIGINS allows this page (see Settings). ['+e.message+']');}
-  if(!r.ok){let d='';try{d=(await r.json()).error||'';}catch(e){d=await r.text();}throw new Error('Ollama '+r.status+': '+d);}
-  const j=await r.json();
-  return parseJSON((j.message&&j.message.content)||'');
-}
-
-/* JSON schema for structured local output — enums keep small models on the app's exact vocabulary */
-const REVIEW_SCHEMA={
-  type:'object',
-  properties:{
-    summary:{type:'string'},
-    recommendedAction:{type:'string',enum:['Approved','Approved as Noted','Revise and Resubmit','Rejected']},
-    findings:{type:'array',items:{type:'object',properties:{
-      severity:{type:'string',enum:['Deviation','Minor','Question','Compliant']},
-      category:{type:'string'},specReference:{type:'string'},specText:{type:'string'},description:{type:'string'},location:{type:'string'},page:{type:'integer'}
-    },required:['severity','description']}},
-    priorComments:{type:'array',items:{type:'object',properties:{
-      prior:{type:'string'},status:{type:'string',enum:['Resolved','Not Resolved','Partial','N/A']},explanation:{type:'string'}
-    },required:['prior','status']}}
-  },
-  required:['summary','recommendedAction','findings']
-};
-
-/* ---------- OpenAI-compatible (LM Studio, llama.cpp, etc.) ---------- */
-async function callOpenAI(promptText,maxTokens,images,schema){
-  if(!cfg.localModel) throw new Error('No model name set — open Settings, enter your model (or click “Detect installed models”).');
-  const base=cfg.localUrl.replace(/\/+$/,'');
-  const url=base+(/\/v1$/.test(base)?'':'/v1')+'/chat/completions';
-  const headers={'content-type':'application/json','authorization':'Bearer '+(cfg.key||'local')};
-  const content=(images&&images.length)
-    ? [{type:'text',text:promptText},...images.map(im=>({type:'image_url',image_url:{url:im.dataUrl}}))]
-    : promptText;
-  const baseBody={model:cfg.localModel,temperature:0.2,max_tokens:maxTokens||3500,messages:[{role:'user',content}]};
-  // Try structured output, then json_object, then plain — different servers support different things (LM Studio wants json_schema).
-  const attempts=[
-    {...baseBody,response_format:{type:'json_schema',json_schema:{name:'structured_output',strict:false,schema:schema||REVIEW_SCHEMA}}},
-    {...baseBody,response_format:{type:'json_object'}},
-    baseBody
-  ];
-  let lastErr='';
-  for(const body of attempts){
-    let r;
-    try{r=await fetch(url,{method:'POST',headers,body:JSON.stringify(body)});}
-    catch(e){throw new Error('Could not reach local server at '+base+'. Check the URL and that the server allows browser (CORS) requests. ['+e.message+']');}
-    if(r.ok){const j=await r.json();return parseJSON((j.choices&&j.choices[0]&&j.choices[0].message&&j.choices[0].message.content)||'');}
-    let d='';try{const jj=await r.json();d=jj.error?(jj.error.message||JSON.stringify(jj.error)):JSON.stringify(jj);}catch(e){d=await r.text();}
-    lastErr='Local '+r.status+': '+d;
-    // Only step down to a simpler format if the server complained about response_format; otherwise fail fast.
-    if(!/response_format|json_schema|json_object/i.test(d)) throw new Error(lastErr);
-  }
-  throw new Error(lastErr);
 }
 function parseJSON(text,truncated){
   // locate the first balanced JSON object in the response (handles ```json fences and prose)
@@ -915,56 +820,18 @@ function shouldUseVisionPage(text,mode,lowText=120){
   return (text||'').trim().length<lowText;
 }
 
-/* ---- plain-text LLM call (no JSON schema) — one per page + the overview ---- */
+/* ---- plain-text LLM call (Anthropic via proxy) — one per page + the overview ---- */
 async function llmText(system,userText,imageDataUrl,maxTokens){
-  const prov=cfg.provider;
-  if(prov==='ollama') return ollamaText(system,userText,imageDataUrl,maxTokens);
-  if(prov==='openai') return openaiText(system,userText,imageDataUrl,maxTokens);
-  return anthropicText(system,userText,imageDataUrl,maxTokens);
-}
-async function anthropicText(system,userText,imageDataUrl,maxTokens){
-  const key=cfg.key; if(!key) throw new Error('No API key set — add it in Settings.');
   const content=[];
   if(imageDataUrl) content.push({type:'image',source:{type:'base64',media_type:'image/jpeg',data:imageDataUrl.split(',')[1]}});
   content.push({type:'text',text:userText});
-  // note: no `temperature` — some Anthropic models reject it ("temperature is deprecated for this model"),
-  // matching the review call (callAnthropic) which also omits it.
+  // no `temperature` — some Anthropic models reject it ("temperature is deprecated for this model").
   const body={model:cfg.model,max_tokens:maxTokens||1200,system,messages:[{role:'user',content}]};
-  const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',
-    headers:{'content-type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
-    body:JSON.stringify(body)});
-  if(!r.ok){let d='';try{const j=await r.json();d=j.error?.message||JSON.stringify(j);}catch(e){d=await r.text();}throw new Error('API '+r.status+': '+d);}
+  const r=await fetch('/api/anthropic',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+  if(r.status===401){ AUTH.user=null; showLogin(); throw new Error('Please sign in.'); }
+  if(!r.ok){let d='';try{const j=await r.json();d=(j.error&&j.error.message)||JSON.stringify(j);}catch(e){d=await r.text();}throw new Error('API '+r.status+': '+d);}
   const j=await r.json();
   return (j.content||[]).filter(b=>b.type==='text').map(b=>b.text).join('').trim();
-}
-async function ollamaText(system,userText,imageDataUrl,maxTokens){
-  if(!cfg.localModel) throw new Error('No model name set — open Settings.');
-  const base=cfg.localUrl.replace(/\/+$/,'');
-  const msg={role:'user',content:userText};
-  if(imageDataUrl) msg.images=[imageDataUrl.split(',')[1]];
-  const body={model:cfg.localModel,stream:false,messages:[{role:'system',content:system},msg],
-    options:{num_ctx:cfg.numCtx,temperature:0.2,num_predict:maxTokens||1200}};
-  let r;
-  try{r=await fetch(base+'/api/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});}
-  catch(e){throw new Error('Could not reach Ollama at '+base+'. Make sure it is running and OLLAMA_ORIGINS allows this page. ['+e.message+']');}
-  if(!r.ok){let d='';try{d=(await r.json()).error||'';}catch(e){d=await r.text();}throw new Error('Ollama '+r.status+': '+d);}
-  const j=await r.json();
-  return ((j.message&&j.message.content)||'').trim();
-}
-async function openaiText(system,userText,imageDataUrl,maxTokens){
-  if(!cfg.localModel) throw new Error('No model name set — open Settings.');
-  const base=cfg.localUrl.replace(/\/+$/,'');
-  const url=base+(/\/v1$/.test(base)?'':'/v1')+'/chat/completions';
-  const headers={'content-type':'application/json','authorization':'Bearer '+(cfg.key||'local')};
-  const userContent=imageDataUrl?[{type:'text',text:userText},{type:'image_url',image_url:{url:imageDataUrl}}]:userText;
-  const body={model:cfg.localModel,temperature:0.2,max_tokens:maxTokens||1200,
-    messages:[{role:'system',content:system},{role:'user',content:userContent}]};
-  let r;
-  try{r=await fetch(url,{method:'POST',headers,body:JSON.stringify(body)});}
-  catch(e){throw new Error('Could not reach local server at '+base+'. Check the URL and that the server allows browser (CORS) requests. ['+e.message+']');}
-  if(!r.ok){let d='';try{const jj=await r.json();d=jj.error?(jj.error.message||JSON.stringify(jj.error)):JSON.stringify(jj);}catch(e){d=await r.text();}throw new Error('Local '+r.status+': '+d);}
-  const j=await r.json();
-  return ((j.choices&&j.choices[0]&&j.choices[0].message&&j.choices[0].message.content)||'').trim();
 }
 
 /* Drive the whole extraction. onProgress(done,total,usedVision,phase).
@@ -1001,8 +868,6 @@ async function extractSubmittal(file,visionMode,maxTokens,onProgress){
    Step-1 button and by runReview() (which auto-extracts if it hasn't been done). */
 async function doExtract(){
   if(!CURSUB){toast('Drop a submittal first.','err');return false;}
-  if(cfg.provider==='anthropic' && !cfg.key){toast('Add your Anthropic API key in Settings first.','err');switchTab('settings');return false;}
-  if(cfg.provider!=='anthropic' && !cfg.localModel){toast('Set your local model in Settings first.','err');switchTab('settings');return false;}
   const btn=$('extractBtn'); btn.disabled=true; $('runReviewBtn').disabled=true;
   $('extractProg').classList.remove('hidden');
   const bar=$('extractProg').firstElementChild; bar.style.width='0';
@@ -1113,22 +978,6 @@ async function refreshExtractions(){
 /*  Captures related/referenced sections, then the model lists every       */
 /*  requirement the submittal must satisfy. Fed into the review as guidance.*/
 /* ===================================================================== */
-const CHECKLIST_SCHEMA={
-  type:'object',
-  properties:{
-    checklist:{type:'array',items:{type:'object',properties:{
-      requirement:{type:'string'},
-      specReference:{type:'string'},
-      type:{type:'string',enum:['Submittal','Product','Performance','Quality','Execution','Other']},
-      specText:{type:'string'}
-    },required:['requirement']}},
-    relatedSections:{type:'array',items:{type:'object',properties:{
-      sectionCode:{type:'string'},title:{type:'string'},why:{type:'string'}
-    },required:['sectionCode']}}
-  },
-  required:['checklist']
-};
-
 /* Find other spec sections referenced inside this section's text (e.g. "Section 03 30 00").
    Only keeps codes that actually exist in the loaded spec, which filters out false hits. */
 function findRelatedSections(section,spec){
@@ -1158,13 +1007,8 @@ function checklistPrompt(spec,section,related,extraction){
 }
 
 async function buildChecklist(spec,section,related,extraction){
-  const prov=cfg.provider;
   const prompt=checklistPrompt(spec,section,related,extraction);
-  const maxTok=prov==='anthropic'?cfg.reviewMaxTokens:4000;
-  let result;
-  if(prov==='ollama') result=await callOllama(prompt,maxTok,null);
-  else if(prov==='openai') result=await callOpenAI(prompt,maxTok,null,CHECKLIST_SCHEMA);
-  else result=await callAnthropic([{type:'text',text:prompt}],maxTok);
+  const result=await callAnthropic([{type:'text',text:prompt}],cfg.reviewMaxTokens);
   const checklist=Array.isArray(result.checklist)?result.checklist:[];
   // merge deterministically-detected related sections with any the model named
   const relMap={};
@@ -1177,8 +1021,6 @@ async function buildChecklist(spec,section,related,extraction){
 
 async function doChecklist(){
   if(!CURSUB||!CURSUB.section){toast('Match a spec section first.','err');return false;}
-  if(cfg.provider==='anthropic' && !cfg.key){toast('Add your Anthropic API key in Settings first.','err');switchTab('settings');return false;}
-  if(cfg.provider!=='anthropic' && !cfg.localModel){toast('Set your local model in Settings first.','err');switchTab('settings');return false;}
   const btn=$('checklistBtn'); btn.disabled=true; $('runReviewBtn').disabled=true;
   $('checklistProg').classList.remove('hidden'); const bar=$('checklistProg').firstElementChild; bar.style.width='30%';
   $('checklistStatus').innerHTML='<span class="spinner"></span> Reading spec section + related sections…';
@@ -1314,10 +1156,10 @@ async function ingestSpec(file){
     name:($('specName').value.trim())||file.name.replace(/\.pdf$/i,''),
     issueDate:$('specDate').value.trim()||'',
     fileName:file.name, numPages, chars, sectionCount:count,
-    createdAt:new Date().toISOString(), sections,
-    pdfBlob:file // stored so the spec PDF can be opened in the side-by-side viewer
+    createdAt:new Date().toISOString(), sections
   };
   const id=await put('specs',rec); rec.id=id;
+  rec.pdfBlob=file; // in-memory only (not persisted) — lets the side-by-side viewer show the manual this session
   SPEC=rec;
   $('specProg').classList.add('hidden'); bar.style.width='0';
   $('specStatus').textContent=`Done — ${count} sections from ${numPages} pages in ${((Date.now()-t0)/1000).toFixed(1)}s.`;
@@ -1552,7 +1394,6 @@ async function showResubmittalHint(base,rev){
 
 async function runReview(){
   if(!CURSUB||!CURSUB.section){toast('No spec section matched.','err');return;}
-  if(cfg.provider==='anthropic' && !cfg.key){toast('Add your Anthropic API key in Settings first.','err');switchTab('settings');return;}
   const btn=$('runReviewBtn'); btn.disabled=true;
   try{
     // Step 1 — make sure the submittal has been read page-by-page; the review runs against that.
@@ -1593,10 +1434,10 @@ async function runReview(){
       extractionOverview:CURSUB.extraction?CURSUB.extraction.overview:'',
       extractionPages:CURSUB.extraction?CURSUB.extraction.pages.length:0,
       extractionId:CURSUB.extractionRecordId||null,
-      checklistId:CURSUB.checklistRecordId||null,
-      pdfBlob:CURSUB.file // stored so the Review Log can reopen it in the viewer (a File is a Blob)
+      checklistId:CURSUB.checklistRecordId||null
     };
     const id=await put('reviews',rec); rec.id=id;
+    rec.pdfBlob=CURSUB.file; // in-memory only (not persisted) — viewer shows it this session
     $('reviewStatus').textContent='Review saved to log.';
     $('reviewProg').classList.add('hidden'); bar.style.width='0';
     renderReview(rec,$('reviewResult'),true);
@@ -1868,25 +1709,48 @@ function switchTab(name){
   if(name==='log') refreshLog();
   if(name==='extractions') refreshExtractions();
   if(name==='checklists') refreshChecklists();
+  if(name==='admin') refreshAdmin();
 }
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>switchTab(b.dataset.tab));
+
+/* ---------- Admin (projects + users) ---------- */
+async function refreshAdmin(){
+  if(!AUTH.user||AUTH.user.role!=='admin') return;
+  let projects=[], users=[];
+  try{ projects=await (await fetch('/api/admin/projects')).json(); users=await (await fetch('/api/admin/users')).json(); }
+  catch(e){ toast('Admin load failed: '+e.message,'err'); return; }
+  const sel=$('adminUserProject');
+  sel.innerHTML=projects.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('')||'<option value="">(create a project first)</option>';
+  $('adminProjList').innerHTML=projects.length
+    ? '<table><thead><tr><th>Name</th><th>Users</th><th>Created</th></tr></thead><tbody>'+projects.map(p=>`<tr><td><b>${esc(p.name)}</b></td><td>${p.user_count||0}</td><td class="muted">${esc(new Date(p.created_at).toLocaleString())}</td></tr>`).join('')+'</tbody></table>'
+    : '<div class="empty">No projects yet.</div>';
+  $('adminUserList').innerHTML=users.length
+    ? '<table><thead><tr><th>Email</th><th>Role</th><th>Project</th><th>Created</th></tr></thead><tbody>'+users.map(u=>`<tr><td>${esc(u.email)}</td><td>${esc(u.role)}</td><td>${esc(u.project_name||'—')}</td><td class="muted">${esc(new Date(u.created_at).toLocaleString())}</td></tr>`).join('')+'</tbody></table>'
+    : '<div class="empty">No users yet.</div>';
+}
+async function adminPost(url,body){
+  const r=await fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(j.error||('HTTP '+r.status));
+  return j;
+}
 document.body.addEventListener('click',e=>{
   const g=e.target.closest('[data-goto]'); if(g){switchTab(g.dataset.goto);return;}
-  const u=e.target.closest('[data-usespec]'); if(u){useSpec(+u.dataset.usespec);return;}
-  const ds=e.target.closest('[data-delspec]'); if(ds){delSpec(+ds.dataset.delspec);return;}
-  const vr=e.target.closest('[data-viewrev]'); if(vr){viewReview(+vr.dataset.viewrev);return;}
-  const dr=e.target.closest('[data-delrev]'); if(dr){if(confirm('Delete this review?'))del('reviews',+dr.dataset.delrev).then(refreshLog);return;}
-  const ed=e.target.closest('[data-export-doc]'); if(ed){exportDoc(+ed.dataset.exportDoc);return;}
-  const em=e.target.closest('[data-export-md]'); if(em){exportMd(+em.dataset.exportMd);return;}
-  const xd=e.target.closest('[data-ext-doc]'); if(xd){ exportExtractionDoc(+xd.dataset.extDoc); return; }
-  const xm=e.target.closest('[data-ext-md]'); if(xm){ exportExtractionMd(+xm.dataset.extMd); return; }
-  const ve=e.target.closest('[data-viewext]'); if(ve){ viewExtraction(+ve.dataset.viewext); return; }
-  const de=e.target.closest('[data-delext]'); if(de){ if(confirm('Delete this saved extraction?')) del('extractions',+de.dataset.delext).then(refreshExtractions); return; }
-  const cd=e.target.closest('[data-cl-doc]'); if(cd){ exportChecklistDoc(+cd.dataset.clDoc); return; }
-  const cm=e.target.closest('[data-cl-md]'); if(cm){ exportChecklistMd(+cm.dataset.clMd); return; }
-  const vc=e.target.closest('[data-viewcl]'); if(vc){ viewChecklist(+vc.dataset.viewcl); return; }
-  const dc=e.target.closest('[data-delcl]'); if(dc){ if(confirm('Delete this saved checklist?')) del('checklists',+dc.dataset.delcl).then(refreshChecklists); return; }
-  const lo=e.target.closest('[data-locate]'); if(lo){const [rid,fi]=lo.dataset.locate.split(':');openSpecLocate(+rid,+fi);return;}
+  const u=e.target.closest('[data-usespec]'); if(u){useSpec(u.dataset.usespec);return;}
+  const ds=e.target.closest('[data-delspec]'); if(ds){delSpec(ds.dataset.delspec);return;}
+  const vr=e.target.closest('[data-viewrev]'); if(vr){viewReview(vr.dataset.viewrev);return;}
+  const dr=e.target.closest('[data-delrev]'); if(dr){if(confirm('Delete this review?'))del('reviews',dr.dataset.delrev).then(refreshLog);return;}
+  const ed=e.target.closest('[data-export-doc]'); if(ed){exportDoc(ed.dataset.exportDoc);return;}
+  const em=e.target.closest('[data-export-md]'); if(em){exportMd(em.dataset.exportMd);return;}
+  const xd=e.target.closest('[data-ext-doc]'); if(xd){ exportExtractionDoc(xd.dataset.extDoc); return; }
+  const xm=e.target.closest('[data-ext-md]'); if(xm){ exportExtractionMd(xm.dataset.extMd); return; }
+  const ve=e.target.closest('[data-viewext]'); if(ve){ viewExtraction(ve.dataset.viewext); return; }
+  const de=e.target.closest('[data-delext]'); if(de){ if(confirm('Delete this saved extraction?')) del('extractions',de.dataset.delext).then(refreshExtractions); return; }
+  const cd=e.target.closest('[data-cl-doc]'); if(cd){ exportChecklistDoc(cd.dataset.clDoc); return; }
+  const cm=e.target.closest('[data-cl-md]'); if(cm){ exportChecklistMd(cm.dataset.clMd); return; }
+  const vc=e.target.closest('[data-viewcl]'); if(vc){ viewChecklist(vc.dataset.viewcl); return; }
+  const dc=e.target.closest('[data-delcl]'); if(dc){ if(confirm('Delete this saved checklist?')) del('checklists',dc.dataset.delcl).then(refreshChecklists); return; }
+  const lo=e.target.closest('[data-locate]'); if(lo){const [rid,fi]=lo.dataset.locate.split(':');openSpecLocate(rid,+fi);return;}
   const fp=e.target.closest('[data-finding-page]'); if(fp){
     const pg=parseInt(fp.dataset.findingPage,10);
     if(pg){ if($('pdfPanel').classList.contains('hidden')) showSplit(true);
@@ -1938,58 +1802,8 @@ $('checklistSearch').oninput=refreshChecklists;
 $('exportAllBtn').onclick=exportAllCsv;
 
 /* settings */
-function applyProviderUI(){
-  const p=$('provider').value;
-  $('provAnthropic').classList.toggle('hidden',p!=='anthropic');
-  $('provLocal').classList.toggle('hidden',p==='anthropic');
-  $('openaiKeyWrap').classList.toggle('hidden',p!=='openai');
-  // Ollama-only context field
-  document.querySelector('#numCtx').closest('div').style.display=(p==='ollama')?'':'none';
-}
-$('provider').onchange=()=>{ // adjust default URL when switching to a fresh local provider
-  const p=$('provider').value;
-  if(p!=='anthropic' && !localStorage.getItem('sr_localurl')) $('localUrl').value=(p==='openai'?'http://localhost:1234':'http://localhost:11434');
-  applyProviderUI();
-};
-$('detectModels').onclick=async()=>{
-  const p=$('provider').value;
-  const base=($('localUrl').value.trim()||$('localUrl').placeholder).replace(/\/+$/,'');
-  const st=$('detectStatus');
-  st.innerHTML='<span class="spinner"></span> Querying '+esc(base)+'…';
-  try{
-    let names=[];
-    if(p==='ollama'){
-      const r=await fetch(base+'/api/tags');
-      if(!r.ok) throw new Error('HTTP '+r.status);
-      names=((await r.json()).models||[]).map(m=>m.name||m.model).filter(Boolean);
-    }else{ // openai-compatible
-      const r=await fetch(base+(/\/v1$/.test(base)?'':'/v1')+'/models',{headers:{'authorization':'Bearer '+($('apiKeyLocal').value.trim()||'local')}});
-      if(!r.ok) throw new Error('HTTP '+r.status);
-      names=((await r.json()).data||[]).map(m=>m.id).filter(Boolean);
-    }
-    const dl=$('localModelList');
-    dl.innerHTML=names.map(n=>'<option value="'+esc(n)+'">').join('');
-    // Render clickable chips — datalist filters by typed text, so chips are the reliable picker
-    const chips=$('modelChips');
-    chips.innerHTML='';
-    names.forEach(n=>{
-      const b=document.createElement('button');
-      b.type='button';b.className='btn ghost sm';b.textContent=n;
-      b.style.fontWeight=(n===$('localModel').value.trim())?'700':'400';
-      b.onclick=()=>{ $('localModel').value=n; cfg.localModel=n; chips.querySelectorAll('button').forEach(x=>x.style.fontWeight='400'); b.style.fontWeight='700'; st.innerHTML='<span style="color:var(--ok)">Using '+esc(n)+' ✓ (saved)</span>'; };
-      chips.appendChild(b);
-    });
-    if(!names.length){st.innerHTML='<span style="color:var(--bad)">No models found — pull/load one on the server first.</span>';return;}
-    st.innerHTML='<span style="color:var(--ok)">Found '+names.length+' — click one below, then Save.</span>';
-  }catch(e){
-    st.innerHTML='<span style="color:var(--bad)">Couldn’t list models: '+esc(e.message)+' — is the server running and CORS allowed?</span>';
-  }
-};
 $('saveSettings').onclick=()=>{
-  cfg.provider=$('provider').value;
-  cfg.key=$('apiKey').value.trim();
   cfg.model=$('model').value;
-  cfg.pdfLimit=parseFloat($('pdfLimit').value)||20;
   cfg.reviewMaxTokens=parseInt($('reviewMaxTokens').value,10)||16000;
   cfg.prompt=$('promptTpl').value;
   cfg.pageSystem=$('pageSystemTpl').value;
@@ -1997,11 +1811,6 @@ $('saveSettings').onclick=()=>{
   cfg.synthSystem=$('synthSystemTpl').value;
   cfg.synthPromptTpl=$('synthPromptTpl').value;
   cfg.checklistPromptTpl=$('checklistPromptTpl').value;
-  cfg.localUrl=$('localUrl').value.trim()||$('localUrl').placeholder;
-  cfg.localModel=$('localModel').value.trim();
-  cfg.numCtx=parseInt($('numCtx').value,10)||32768;
-  cfg.localVision=$('localVision').checked;
-  if($('apiKeyLocal').value.trim()) cfg.key=$('apiKeyLocal').value.trim(); // reuse key store for local bearer if provided
   $('settingsStatus').textContent='Saved.';toast('Settings saved','ok');
 };
 $('resetPrompt').onclick=()=>{$('promptTpl').value=DEFAULT_PROMPT;cfg.prompt=DEFAULT_PROMPT;};
@@ -2013,41 +1822,65 @@ $('resetStep1Prompts').onclick=()=>{
 };
 $('resetChecklistPrompt').onclick=()=>{$('checklistPromptTpl').value=DEFAULT_CHECKLIST_PROMPT;cfg.checklistPromptTpl=DEFAULT_CHECKLIST_PROMPT;};
 $('testKey').onclick=async()=>{
-  const p=$('provider').value;
   $('settingsStatus').innerHTML='<span class="spinner"></span> Testing…';
   try{
-    if(p==='anthropic'){
-      const k=$('apiKey').value.trim()||cfg.key; if(!k){$('settingsStatus').textContent='No key entered.';return;}
-      const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'content-type':'application/json','x-api-key':k,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},body:JSON.stringify({model:$('model').value,max_tokens:8,messages:[{role:'user',content:'ping'}]})});
-      if(r.ok)$('settingsStatus').innerHTML='<span style="color:var(--ok)">Connection OK ✓</span>';
-      else{const j=await r.json().catch(()=>({}));$('settingsStatus').innerHTML='<span style="color:var(--bad)">'+r.status+': '+esc(j.error?.message||'failed')+'</span>';}
-    }else{
-      const base=($('localUrl').value.trim()||$('localUrl').placeholder).replace(/\/+$/,'');
-      const model=$('localModel').value.trim();
-      if(!model){$('settingsStatus').innerHTML='<span style="color:var(--bad)">Enter a Model name first (or click “Detect installed models”).</span>';return;}
-      let url,opts;
-      if(p==='ollama'){url=base+'/api/chat';opts={method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({model,stream:false,messages:[{role:'user',content:'reply with the single word ok'}],options:{num_predict:10}})};}
-      else{url=base+(/\/v1$/.test(base)?'':'/v1')+'/chat/completions';opts={method:'POST',headers:{'content-type':'application/json','authorization':'Bearer '+($('apiKeyLocal').value.trim()||'local')},body:JSON.stringify({model,max_tokens:10,messages:[{role:'user',content:'reply with the single word ok'}]})};}
-      const r=await fetch(url,opts);
-      if(r.ok){await r.json();$('settingsStatus').innerHTML='<span style="color:var(--ok)">Connected to '+esc(model)+' ✓</span>';}
-      else{let d='';try{d=JSON.stringify((await r.json()).error||'');}catch(e){d=await r.text();}$('settingsStatus').innerHTML='<span style="color:var(--bad)">'+r.status+': '+esc(d.slice(0,160))+'</span>';}
-    }
-  }catch(e){$('settingsStatus').innerHTML='<span style="color:var(--bad)">'+esc(e.message)+' — is the server running and CORS allowed?</span>';}
+    const r=await fetch('/api/anthropic',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({model:$('model').value,max_tokens:8,messages:[{role:'user',content:'ping'}]})});
+    if(r.ok)$('settingsStatus').innerHTML='<span style="color:var(--ok)">Connection OK ✓</span>';
+    else{const j=await r.json().catch(()=>({}));$('settingsStatus').innerHTML='<span style="color:var(--bad)">'+r.status+': '+esc((j.error&&j.error.message)||'failed')+'</span>';}
+  }catch(e){$('settingsStatus').innerHTML='<span style="color:var(--bad)">'+esc(e.message)+'</span>';}
 };
-$('localModel').onchange=()=>{ cfg.localModel=$('localModel').value.trim(); }; // persist typed model immediately so the review can't fall back to an old value
-$('wipeData').onclick=async()=>{if(!confirm('Erase ALL specs and reviews from this browser? This cannot be undone.'))return;indexedDB.deleteDatabase('submittal_review');setTimeout(()=>location.reload(),300);};
+$('signOutBtn').onclick=async()=>{ try{await fetch('/api/auth/logout',{method:'POST'});}catch(e){} AUTH.user=null; location.reload(); };
+$('adminCreateProj').onclick=async()=>{
+  const name=$('adminProjName').value.trim();
+  if(!name){ $('adminProjStatus').textContent='Enter a name.'; return; }
+  $('adminProjStatus').innerHTML='<span class="spinner"></span> Creating…';
+  try{ await adminPost('/api/admin/projects',{name}); $('adminProjName').value=''; $('adminProjStatus').textContent='Created.'; await refreshAdmin(); toast('Project created','ok'); }
+  catch(e){ $('adminProjStatus').innerHTML='<span style="color:var(--bad)">'+esc(e.message)+'</span>'; }
+};
+$('adminCreateUser').onclick=async()=>{
+  const email=$('adminUserEmail').value.trim(), role=$('adminUserRole').value, projectId=$('adminUserProject').value||null;
+  if(!email){ $('adminUserStatus').textContent='Enter an email.'; return; }
+  $('adminUserStatus').innerHTML='<span class="spinner"></span> Creating…';
+  try{
+    const j=await adminPost('/api/admin/users',{email,role,projectId});
+    $('adminUserEmail').value='';
+    $('adminUserStatus').innerHTML='<span style="color:var(--ok)">Created '+esc(email)+' — temporary password: <b>'+esc(j.tempPassword)+'</b> (share it now; it isn’t shown again)</span>';
+    await refreshAdmin(); toast('User created','ok');
+  }catch(e){ $('adminUserStatus').innerHTML='<span style="color:var(--bad)">'+esc(e.message)+'</span>'; }
+};
 
-/* init */
-(async function init(){
-  $('provider').value=cfg.provider;
-  $('apiKey').value=cfg.key;
+/* ---------- auth gate + boot ---------- */
+const AUTH={user:null};
+function showLogin(msg){
+  const el=$('loginOverlay'); if(el){ el.classList.remove('hidden'); if(msg)$('loginErr').textContent=msg; }
+}
+function hideLogin(){ const el=$('loginOverlay'); if(el) el.classList.add('hidden'); }
+async function doLogin(){
+  const email=$('loginEmail').value.trim(), password=$('loginPassword').value;
+  $('loginErr').textContent=''; $('loginBtn').disabled=true;
+  try{
+    const r=await fetch('/api/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email,password})});
+    if(!r.ok){ const j=await r.json().catch(()=>({})); $('loginErr').textContent=j.error||'Login failed'; return; }
+    await boot();
+  }catch(e){ $('loginErr').textContent=e.message; }
+  finally{ $('loginBtn').disabled=false; }
+}
+function applyAuthUI(){
+  const u=AUTH.user;
+  document.querySelector('nav').style.display=u?'':'none';
+  document.querySelector('main').style.display=u?'':'none';
+  $('adminNavBtn').style.display=(u&&u.role==='admin')?'':'none';
+  $('userBadge').textContent=u?(u.email+(u.projectName?(' · '+u.projectName):(u.role==='admin'?' · admin':''))):'';
+  $('accountInfo').textContent=u?(`Signed in as ${u.email} (${u.role})`+(u.projectName?`, project “${u.projectName}”`:'')):'';
+}
+async function boot(){
+  const me=await (await fetch('/api/auth/me')).json();
+  AUTH.user=me.user;
+  if(!AUTH.user){ applyAuthUI(); showLogin(); return; }
+  hideLogin(); applyAuthUI();
+  // populate settings fields
   $('model').value=cfg.model;
-  $('pdfLimit').value=cfg.pdfLimit;
   $('reviewMaxTokens').value=cfg.reviewMaxTokens;
-  $('localUrl').value=cfg.localUrl;
-  $('localModel').value=cfg.localModel;
-  $('numCtx').value=cfg.numCtx;
-  $('localVision').checked=cfg.localVision;
   $('visionMode').value=cfg.visionMode;
   $('maxTokPage').value=cfg.maxTokensPage;
   $('promptTpl').value=cfg.prompt;
@@ -2056,12 +1889,14 @@ $('wipeData').onclick=async()=>{if(!confirm('Erase ALL specs and reviews from th
   $('synthSystemTpl').value=cfg.synthSystem;
   $('synthPromptTpl').value=cfg.synthPromptTpl;
   $('checklistPromptTpl').value=cfg.checklistPromptTpl;
-  applyProviderUI();
-  DB=await openDB();
-  await refreshSpecUI();
-  updateSpecBadge();
-  renderSectionList();
-  refreshLog();
+  try{
+    await refreshSpecUI(); updateSpecBadge(); renderSectionList(); await refreshLog();
+  }catch(e){ toast('Could not load your project data: '+e.message,'err'); }
+}
+(async function init(){
+  $('loginBtn').onclick=doLogin;
+  $('loginPassword').addEventListener('keydown',e=>{ if(e.key==='Enter') doLogin(); });
+  await boot();
 })();
 </script>
 </body>

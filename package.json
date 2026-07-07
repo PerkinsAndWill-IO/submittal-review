@@ -1,58 +1,22 @@
 {
   "name": "ai-submittal-review",
-  "productName": "AI Submittal Review",
-  "version": "1.0.0",
-  "description": "Offline AI submittal review against project specifications, powered by a local model (LM Studio / Ollama).",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "AI submittal review against project specifications — web app (Vercel), powered by Anthropic Claude.",
   "author": "AI Submittal Review",
   "license": "MIT",
-  "main": "main.js",
   "scripts": {
-    "start": "electron .",
-    "dist": "electron-builder --win nsis"
+    "dev": "vercel dev",
+    "migrate": "node scripts/migrate.js",
+    "seed": "node scripts/seed-admin.js"
+  },
+  "dependencies": {
+    "@vercel/blob": "^0.27.0",
+    "@vercel/postgres": "^0.10.0",
+    "jose": "^5.9.6"
   },
   "devDependencies": {
-    "@semantic-release/changelog": "^6.0.3",
-    "@semantic-release/exec": "^7.1.0",
-    "@semantic-release/git": "^10.0.1",
-    "electron": "^33.2.1",
-    "electron-builder": "^25.1.8",
-    "semantic-release": "^24.2.9"
-  },
-  "build": {
-    "appId": "com.aisubmittalreview.app",
-    "productName": "AI Submittal Review",
-    "copyright": "AI Submittal Review",
-    "directories": {
-      "output": "dist",
-      "buildResources": "build"
-    },
-    "files": [
-      "main.js",
-      "renderer/**/*"
-    ],
-    "compression": "maximum",
-    "win": {
-      "target": [
-        {
-          "target": "nsis",
-          "arch": [
-            "x64"
-          ]
-        }
-      ],
-      "artifactName": "AI-Submittal-Review-Setup-${version}.${ext}",
-      "signtoolOptions": {
-        "publisherName": "PW-DigitalPractice-Code-Signing-v2"
-      }
-    },
-    "nsis": {
-      "oneClick": false,
-      "perMachine": false,
-      "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": true,
-      "createStartMenuShortcut": true,
-      "shortcutName": "AI Submittal Review",
-      "uninstallDisplayName": "AI Submittal Review"
-    }
+    "vercel": "^39.0.0"
   }
 }
