@@ -1,4 +1,4 @@
-import { sql } from '@vercel/postgres';
+import { sql } from '../_lib/db.js';
 import { requireAdmin, hashPassword } from '../_lib/auth.js';
 
 function tempPassword() {

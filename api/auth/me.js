@@ -1,5 +1,5 @@
 import { getSession } from '../_lib/auth.js';
-import { sql } from '@vercel/postgres';
+import { sql } from '../_lib/db.js';
 
 export default async function handler(req, res) {
   // Whether a firm-managed key is configured server-side. If true, users don't enter a key.

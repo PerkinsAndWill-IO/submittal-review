@@ -6,7 +6,8 @@ project shares the same specs, reviews, extractions, and checklists. Reviews run
 
 - Frontend: static SPA at `renderer/index.html` (+ bundled PDF.js in `renderer/vendor/`).
 - Backend: Vercel serverless functions in `api/` (auth, Anthropic proxy, project-scoped CRUD, admin).
-- Storage: **Vercel Postgres** (records) + **Vercel Blob** (reserved for large binaries).
+- Storage: **AWS RDS / Aurora Postgres** (records), via the standard `pg` driver (`api/_lib/db.js`).
+  Large binaries (submittal PDFs) will go to **S3** later — not persisted in v1.
 - Auth: email + password with a signed HttpOnly session cookie (SSO can be added later by
   swapping only `api/_lib/auth.js` `getSession()` and the login screen).
 
@@ -19,29 +20,31 @@ browser (renderer/index.html)
   └─ /api/admin/projects|users        admin-only
 ```
 
-## One-time setup on Vercel
-1. **Create the Vercel project** and connect this git repo (framework preset: *Other*).
+## One-time setup (Vercel app + AWS RDS Postgres)
+1. **Provision an AWS RDS/Aurora Postgres** database.
+   - Make it **reachable from Vercel**: either enable *Public accessibility* with a security
+     group that allows inbound 5432, or front it with **RDS Proxy**. Vercel's serverless
+     functions run outside your VPC, so a VPC-private RDS with no public path won't be reachable.
+   - Grab the connection string (`postgres://user:pass@host:5432/dbname`).
+2. **Create the Vercel project** and connect this git repo (framework preset: *Other*).
    `vercel.json` already sets the static output to `renderer/` and functions in `api/`.
-2. **Add integrations** (Vercel dashboard → Storage): create a **Postgres** database and a
-   **Blob** store, and link both to the project. This injects `POSTGRES_URL` and
-   `BLOB_READ_WRITE_TOKEN` automatically.
-3. **Environment variables** (Project → Settings → Environment Variables):
+3. **Environment variables** (Project → Settings → Environment Variables, scope: *All*):
+   - `DATABASE_URL` — the RDS connection string (required).
    - `SESSION_SECRET` — a long random string (required).
    - `ADMIN_EMAIL`, `ADMIN_PASSWORD` — used once to seed the first admin (required).
    - `ANTHROPIC_API_KEY` — **optional**. If set, it's a firm-managed shared key and users
      don't enter their own. If **not** set, each signed-in user adds their own key in
      **Settings** (stored only in their browser, sent per-request). Set this env var later
      when your firm approves a shared key — the per-user key field then disappears automatically.
-4. **Create tables and seed the admin.** Locally with the project linked:
+4. **Create tables and seed the admin** against the RDS database:
    ```bash
    npm install
-   vercel link            # link this folder to the Vercel project
-   vercel env pull .env.local
+   # put DATABASE_URL, ADMIN_EMAIL, ADMIN_PASSWORD in .env.local (see .env.local.example)
    node --env-file=.env.local scripts/migrate.js      # creates tables
    node --env-file=.env.local scripts/seed-admin.js   # creates the first admin
    ```
-   (Or paste `schema.sql` into the Vercel Postgres query console, then seed via the script.)
-5. **Deploy**: `vercel --prod` (or push to the connected branch).
+   (Or paste `schema.sql` into any Postgres client connected to the RDS DB, then run the seed script.)
+5. **Deploy**: push the connected branch (or `vercel --prod`).
 
 ## First run
 1. Open the site → **Sign in** with `ADMIN_EMAIL` / `ADMIN_PASSWORD`.
@@ -52,15 +55,18 @@ browser (renderer/index.html)
 
 ## Local development
 ```bash
-vercel env pull .env.local      # ANTHROPIC_API_KEY, POSTGRES_URL, SESSION_SECRET, BLOB_*
+npm install
+# .env.local with DATABASE_URL (RDS, or a local Postgres), SESSION_SECRET, ADMIN_*
 vercel dev                      # serves the SPA + /api on http://localhost:3000
 ```
+Because storage is now standard Postgres, you can point `DATABASE_URL` at a **local Postgres**
+for offline testing (add `PGSSL=disable`) instead of RDS.
 
 ## Notes / current limitations (v1)
 - **PDFs are not persisted server-side yet.** The side-by-side viewer works during the session
   (from the file you dropped), but reopening an old review/spec from another device shows
-  "PDF not stored". A `POST /api/blob/upload-url` client-upload endpoint is already in place;
-  wiring the browser upload (submittal + spec PDF → Blob URL on the record) is the next step.
+  "PDF not stored". Persisting them means uploading to **S3** and storing the URL on the record —
+  that's the planned next step.
 - **Local models (Ollama/LM Studio) were removed** — a hosted HTTPS site can't call
   `http://localhost`. The app is Anthropic-only.
 - **Function duration**: long reviews can be slow; `vercel.json` sets `maxDuration: 60`

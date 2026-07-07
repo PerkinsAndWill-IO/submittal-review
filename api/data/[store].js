@@ -7,7 +7,7 @@
 //
 // The returned records merge the server id + blobUrl back onto the stored JSON so
 // the SPA's existing shapes (r.id, r.blobUrl, r.findings, …) are preserved.
-import { sql } from '@vercel/postgres';
+import { sql } from '../_lib/db.js';
 import { requireAuth } from '../_lib/auth.js';
 
 const STORES = { specs: 1, reviews: 1, extractions: 1, checklists: 1 };

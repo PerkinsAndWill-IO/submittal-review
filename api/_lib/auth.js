@@ -3,7 +3,7 @@
 // only this file's getSession/login path, not the data model or routes.
 import { SignJWT, jwtVerify } from 'jose';
 import { scryptSync, randomBytes, timingSafeEqual } from 'node:crypto';
-import { sql } from '@vercel/postgres';
+import { sql } from './db.js';
 
 const SECRET = new TextEncoder().encode(process.env.SESSION_SECRET || 'dev-insecure-change-me');
 const COOKIE = 'sr_session';
