@@ -26,9 +26,12 @@ browser (renderer/index.html)
    **Blob** store, and link both to the project. This injects `POSTGRES_URL` and
    `BLOB_READ_WRITE_TOKEN` automatically.
 3. **Environment variables** (Project → Settings → Environment Variables):
-   - `ANTHROPIC_API_KEY` — your Anthropic key.
-   - `SESSION_SECRET` — a long random string.
-   - `ADMIN_EMAIL`, `ADMIN_PASSWORD` — used once to seed the first admin.
+   - `SESSION_SECRET` — a long random string (required).
+   - `ADMIN_EMAIL`, `ADMIN_PASSWORD` — used once to seed the first admin (required).
+   - `ANTHROPIC_API_KEY` — **optional**. If set, it's a firm-managed shared key and users
+     don't enter their own. If **not** set, each signed-in user adds their own key in
+     **Settings** (stored only in their browser, sent per-request). Set this env var later
+     when your firm approves a shared key — the per-user key field then disappears automatically.
 4. **Create tables and seed the admin.** Locally with the project linked:
    ```bash
    npm install

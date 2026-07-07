@@ -341,7 +341,13 @@
 <section class="tab" id="tab-settings">
   <div class="card">
     <h2>Model</h2>
-    <div class="desc">Reviews run on Anthropic Claude through the server. The API key is held securely on the server — you never enter it here.</div>
+    <div class="desc">Reviews run on Anthropic Claude through the server proxy.</div>
+    <div id="apiKeyWrap" class="hidden" style="margin-bottom:14px">
+      <label>Your Anthropic API key</label>
+      <input type="password" id="apiKey" placeholder="sk-ant-…">
+      <div class="muted" style="margin-top:5px">Stored only in this browser and sent with your own requests. When your firm configures a shared server key, this field disappears and you won't need one.</div>
+    </div>
+    <div class="warnbox hidden" id="serverKeyNote" style="margin-bottom:14px">A firm-managed Anthropic key is configured on the server — you don't need to enter one.</div>
     <div class="row">
       <div>
         <label>Model</label>
@@ -501,6 +507,9 @@ const $=id=>document.getElementById(id);
 const cfg={
   // provider is always Anthropic on the web (calls go through the server proxy /api/anthropic).
   get provider(){return 'anthropic'},
+  // the user's own Anthropic key (only used when the firm hasn't configured a server key).
+  get key(){return localStorage.getItem('sr_key')||''},
+  set key(v){localStorage.setItem('sr_key',v)},
   get model(){return localStorage.getItem('sr_model')||'claude-sonnet-4-6'},
   set model(v){localStorage.setItem('sr_model',v)},
   get prompt(){return localStorage.getItem('sr_prompt')||DEFAULT_PROMPT},
@@ -547,6 +556,9 @@ function openDB(){ return Promise.resolve(null); } // no-op — storage is serve
 async function getAll(store){ return (await apiJSON('/api/data/'+store))||[]; }
 async function put(store,val){ const j=await apiJSON('/api/data/'+store,{method:'POST',body:JSON.stringify(val)}); return j&&j.id; }
 async function del(store,key){ await apiJSON('/api/data/'+store+'?id='+encodeURIComponent(key),{method:'DELETE'}); }
+// headers for the Anthropic proxy — attach the user's own key when the firm has no server key
+function proxyHeaders(){ const h={'content-type':'application/json'}; if(cfg.key) h['x-user-anthropic-key']=cfg.key; return h; }
+function needsKey(){ return !(AUTH.serverKey) && !cfg.key; }
 
 /* ---------- helpers ---------- */
 function toast(msg,kind){const t=document.createElement('div');t.className='toast '+(kind||'');t.textContent=msg;document.body.appendChild(t);setTimeout(()=>t.remove(),3800);}
@@ -649,7 +661,7 @@ async function runModel(spec,section,sub,priorFindings,maxTokens){
 /* ---------- Anthropic (through /api/anthropic — the key lives on the server) ---------- */
 async function callAnthropic(contentBlocks,maxTokens){
   const body={model:cfg.model,max_tokens:maxTokens||8000,messages:[{role:'user',content:contentBlocks}]};
-  const r=await fetch('/api/anthropic',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+  const r=await fetch('/api/anthropic',{method:'POST',headers:proxyHeaders(),body:JSON.stringify(body)});
   if(r.status===401){ AUTH.user=null; showLogin(); throw new Error('Please sign in.'); }
   if(!r.ok){let detail='';try{const j=await r.json();detail=(j.error&&j.error.message)||JSON.stringify(j);}catch(e){detail=await r.text();}throw new Error('API '+r.status+': '+detail);}
   const j=await r.json();
@@ -827,7 +839,7 @@ async function llmText(system,userText,imageDataUrl,maxTokens){
   content.push({type:'text',text:userText});
   // no `temperature` — some Anthropic models reject it ("temperature is deprecated for this model").
   const body={model:cfg.model,max_tokens:maxTokens||1200,system,messages:[{role:'user',content}]};
-  const r=await fetch('/api/anthropic',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+  const r=await fetch('/api/anthropic',{method:'POST',headers:proxyHeaders(),body:JSON.stringify(body)});
   if(r.status===401){ AUTH.user=null; showLogin(); throw new Error('Please sign in.'); }
   if(!r.ok){let d='';try{const j=await r.json();d=(j.error&&j.error.message)||JSON.stringify(j);}catch(e){d=await r.text();}throw new Error('API '+r.status+': '+d);}
   const j=await r.json();
@@ -868,6 +880,7 @@ async function extractSubmittal(file,visionMode,maxTokens,onProgress){
    Step-1 button and by runReview() (which auto-extracts if it hasn't been done). */
 async function doExtract(){
   if(!CURSUB){toast('Drop a submittal first.','err');return false;}
+  if(needsKey()){toast('Add your Anthropic API key in Settings first.','err');switchTab('settings');return false;}
   const btn=$('extractBtn'); btn.disabled=true; $('runReviewBtn').disabled=true;
   $('extractProg').classList.remove('hidden');
   const bar=$('extractProg').firstElementChild; bar.style.width='0';
@@ -1021,6 +1034,7 @@ async function buildChecklist(spec,section,related,extraction){
 
 async function doChecklist(){
   if(!CURSUB||!CURSUB.section){toast('Match a spec section first.','err');return false;}
+  if(needsKey()){toast('Add your Anthropic API key in Settings first.','err');switchTab('settings');return false;}
   const btn=$('checklistBtn'); btn.disabled=true; $('runReviewBtn').disabled=true;
   $('checklistProg').classList.remove('hidden'); const bar=$('checklistProg').firstElementChild; bar.style.width='30%';
   $('checklistStatus').innerHTML='<span class="spinner"></span> Reading spec section + related sections…';
@@ -1394,6 +1408,7 @@ async function showResubmittalHint(base,rev){
 
 async function runReview(){
   if(!CURSUB||!CURSUB.section){toast('No spec section matched.','err');return;}
+  if(needsKey()){toast('Add your Anthropic API key in Settings first.','err');switchTab('settings');return;}
   const btn=$('runReviewBtn'); btn.disabled=true;
   try{
     // Step 1 — make sure the submittal has been read page-by-page; the review runs against that.
@@ -1803,6 +1818,7 @@ $('exportAllBtn').onclick=exportAllCsv;
 
 /* settings */
 $('saveSettings').onclick=()=>{
+  if(!AUTH.serverKey) cfg.key=$('apiKey').value.trim();
   cfg.model=$('model').value;
   cfg.reviewMaxTokens=parseInt($('reviewMaxTokens').value,10)||16000;
   cfg.prompt=$('promptTpl').value;
@@ -1822,9 +1838,10 @@ $('resetStep1Prompts').onclick=()=>{
 };
 $('resetChecklistPrompt').onclick=()=>{$('checklistPromptTpl').value=DEFAULT_CHECKLIST_PROMPT;cfg.checklistPromptTpl=DEFAULT_CHECKLIST_PROMPT;};
 $('testKey').onclick=async()=>{
+  cfg.key=$('apiKey').value.trim(); // pick up whatever is typed before testing
   $('settingsStatus').innerHTML='<span class="spinner"></span> Testing…';
   try{
-    const r=await fetch('/api/anthropic',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({model:$('model').value,max_tokens:8,messages:[{role:'user',content:'ping'}]})});
+    const r=await fetch('/api/anthropic',{method:'POST',headers:proxyHeaders(),body:JSON.stringify({model:$('model').value,max_tokens:8,messages:[{role:'user',content:'ping'}]})});
     if(r.ok)$('settingsStatus').innerHTML='<span style="color:var(--ok)">Connection OK ✓</span>';
     else{const j=await r.json().catch(()=>({}));$('settingsStatus').innerHTML='<span style="color:var(--bad)">'+r.status+': '+esc((j.error&&j.error.message)||'failed')+'</span>';}
   }catch(e){$('settingsStatus').innerHTML='<span style="color:var(--bad)">'+esc(e.message)+'</span>';}
@@ -1850,7 +1867,7 @@ $('adminCreateUser').onclick=async()=>{
 };
 
 /* ---------- auth gate + boot ---------- */
-const AUTH={user:null};
+const AUTH={user:null,serverKey:false};
 function showLogin(msg){
   const el=$('loginOverlay'); if(el){ el.classList.remove('hidden'); if(msg)$('loginErr').textContent=msg; }
 }
@@ -1875,9 +1892,14 @@ function applyAuthUI(){
 }
 async function boot(){
   const me=await (await fetch('/api/auth/me')).json();
-  AUTH.user=me.user;
+  AUTH.user=me.user; AUTH.serverKey=!!me.serverKey;
   if(!AUTH.user){ applyAuthUI(); showLogin(); return; }
   hideLogin(); applyAuthUI();
+  // BYOK: show the key field only when the firm hasn't configured a server key
+  $('apiKeyWrap').classList.toggle('hidden',AUTH.serverKey);
+  $('serverKeyNote').classList.toggle('hidden',!AUTH.serverKey);
+  $('apiKey').value=cfg.key;
+  if(needsKey()) toast('Add your Anthropic API key in Settings to run reviews.','err');
   // populate settings fields
   $('model').value=cfg.model;
   $('reviewMaxTokens').value=cfg.reviewMaxTokens;

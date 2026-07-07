@@ -5,8 +5,11 @@ import { requireAuth } from './_lib/auth.js';
 
 export default requireAuth(async (req, res) => {
   if (req.method !== 'POST') { res.status(405).end(); return; }
-  const key = process.env.ANTHROPIC_API_KEY;
-  if (!key) { res.status(500).json({ error: 'Server is missing ANTHROPIC_API_KEY' }); return; }
+  // Prefer a firm-managed server key; otherwise use the signed-in user's own key
+  // (sent per-request from the browser). When the firm later sets ANTHROPIC_API_KEY,
+  // it takes over automatically and the user key is ignored.
+  const key = process.env.ANTHROPIC_API_KEY || req.headers['x-user-anthropic-key'];
+  if (!key) { res.status(400).json({ error: { message: 'No Anthropic API key. Add yours in Settings.' } }); return; }
   try {
     const upstream = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
