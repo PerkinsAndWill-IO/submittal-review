@@ -135,29 +135,10 @@
 </style>
 </head>
 <body>
-
-<!-- ============ LOGIN OVERLAY ============ -->
-<div id="loginOverlay" class="modal hidden">
-  <div class="modalcard" style="max-width:380px">
-    <div class="modalhead">Sign in — AI Submittal Review</div>
-    <div class="modalbody">
-      <label>Email</label>
-      <input type="text" id="loginEmail" autocomplete="username" placeholder="you@firm.com">
-      <label style="margin-top:12px">Password</label>
-      <input type="password" id="loginPassword" autocomplete="current-password" placeholder="••••••••">
-      <div style="margin-top:16px;display:flex;gap:10px;align-items:center">
-        <button class="btn" id="loginBtn">Sign in</button>
-        <span class="statusline" id="loginErr" style="color:var(--bad)"></span>
-      </div>
-    </div>
-  </div>
-</div>
-
 <header>
   <h1>AI Submittal Review</h1>
   <span class="sub">technical review against project spec</span>
   <span class="spacer"></span>
-  <span class="specbadge" id="userBadge" style="margin-right:8px"></span>
   <span class="specbadge" id="specBadge">No spec loaded</span>
 </header>
 <nav>
@@ -166,7 +147,6 @@
   <button data-tab="extractions">Extractions</button>
   <button data-tab="checklists">Checklists</button>
   <button data-tab="spec">Project Spec</button>
-  <button data-tab="admin" id="adminNavBtn" style="display:none">Admin</button>
   <button data-tab="settings">Settings</button>
 </nav>
 <main>
@@ -341,13 +321,12 @@
 <section class="tab" id="tab-settings">
   <div class="card">
     <h2>Model</h2>
-    <div class="desc">Reviews run on Anthropic Claude through the server proxy.</div>
-    <div id="apiKeyWrap" class="hidden" style="margin-bottom:14px">
+    <div class="desc">Reviews run on Anthropic Claude, called directly from your browser with your own key.</div>
+    <div style="margin-bottom:14px">
       <label>Your Anthropic API key</label>
       <input type="password" id="apiKey" placeholder="sk-ant-…">
-      <div class="muted" style="margin-top:5px">Stored only in this browser and sent with your own requests. When your firm configures a shared server key, this field disappears and you won't need one.</div>
+      <div class="muted" style="margin-top:5px">Stored only in this browser (this device). Reviews are billed to your own Anthropic account.</div>
     </div>
-    <div class="warnbox hidden" id="serverKeyNote" style="margin-bottom:14px">A firm-managed Anthropic key is configured on the server — you don't need to enter one.</div>
     <div class="row">
       <div>
         <label>Model</label>
@@ -400,46 +379,9 @@
     <div style="margin-top:10px"><button class="btn ghost sm" id="resetPrompt">Reset to default</button></div>
   </div>
   <div class="card">
-    <h2>Account</h2>
-    <div class="desc">You are signed in to a project. Data is stored on the server and shared with everyone in your project.</div>
-    <div class="muted" id="accountInfo" style="margin-bottom:10px"></div>
-    <button class="btn ghost sm" id="signOutBtn">Sign out</button>
-  </div>
-</section>
-
-<!-- ============ ADMIN TAB (admins only) ============ -->
-<section class="tab" id="tab-admin">
-  <div class="card">
-    <h2>Create project</h2>
-    <div class="desc">A project is a shared workspace. Everyone assigned to it sees the same specs, reviews, extractions, and checklists.</div>
-    <div class="row" style="align-items:flex-end">
-      <div><label>Project name</label><input type="text" id="adminProjName" placeholder="e.g. THP Bed Tower 4"></div>
-      <div style="flex:0"><button class="btn" id="adminCreateProj">Create</button></div>
-      <div style="flex:1"><span class="statusline" id="adminProjStatus"></span></div>
-    </div>
-  </div>
-  <div class="card">
-    <h2>Create user</h2>
-    <div class="desc">Add a user and assign them to a project. A temporary password is generated — share it with them; they can sign in with it.</div>
-    <div class="row" style="align-items:flex-end">
-      <div><label>Email</label><input type="text" id="adminUserEmail" placeholder="user@firm.com"></div>
-      <div style="flex:0 0 160px"><label>Role</label>
-        <select id="adminUserRole"><option value="user">user</option><option value="admin">admin</option></select>
-      </div>
-      <div style="flex:0 0 220px"><label>Project</label>
-        <select id="adminUserProject"></select>
-      </div>
-      <div style="flex:0"><button class="btn" id="adminCreateUser">Create</button></div>
-    </div>
-    <div class="statusline" id="adminUserStatus" style="margin-top:8px"></div>
-  </div>
-  <div class="card">
-    <h2>Projects</h2>
-    <div id="adminProjList"></div>
-  </div>
-  <div class="card">
-    <h2>Users</h2>
-    <div id="adminUserList"></div>
+    <h2>Data</h2>
+    <div class="desc">All specs, reviews, extractions, and checklists live in this browser (IndexedDB) on this device.</div>
+    <button class="btn ghost sm" id="wipeData">Erase all local data</button>
   </div>
 </section>
 
@@ -505,7 +447,7 @@ For each item, quote the EXACT spec wording it comes from (specText) and its ref
 let DB=null, SPEC=null /*current spec version*/, CURSUB=null /*parsed submittal*/;
 const $=id=>document.getElementById(id);
 const cfg={
-  // provider is always Anthropic on the web (calls go through the server proxy /api/anthropic).
+  // Anthropic only; calls go directly from the browser with the user's own key.
   get provider(){return 'anthropic'},
   // the user's own Anthropic key (only used when the firm hasn't configured a server key).
   get key(){return localStorage.getItem('sr_key')||''},
@@ -542,23 +484,26 @@ const cfg={
 // how many submittal pages to rasterize when sending images (cost/perf cap)
 const IMG_MAX_PAGES=30, IMG_SCALE=1.6, IMG_QUALITY=0.72;
 
-/* ---------- server data layer (project-scoped REST) ----------
-   Same signatures as the old IndexedDB helpers, so call sites are unchanged:
-   getAll(store) -> array of records; put(store,val) -> id; del(store,key).
-   IDs are now server UUID strings (were auto-increment ints). */
-async function apiJSON(url,opts){
-  const r=await fetch(url,Object.assign({headers:{'content-type':'application/json'}},opts||{}));
-  if(r.status===401){ AUTH.user=null; showLogin(); throw new Error('Please sign in.'); }
-  if(!r.ok){ let d=''; try{d=(await r.json()).error||'';}catch(e){d=await r.text();} throw new Error(d||('HTTP '+r.status)); }
-  const t=await r.text(); return t?JSON.parse(t):null;
+/* ---------- browser storage (IndexedDB) — data lives in each browser ---------- */
+function openDB(){
+  return new Promise((res,rej)=>{
+    const r=indexedDB.open('submittal_review',3);
+    r.onupgradeneeded=e=>{
+      const db=e.target.result;
+      if(!db.objectStoreNames.contains('specs')) db.createObjectStore('specs',{keyPath:'id',autoIncrement:true});
+      if(!db.objectStoreNames.contains('reviews')){const s=db.createObjectStore('reviews',{keyPath:'id',autoIncrement:true});s.createIndex('base','baseNumber',{unique:false});}
+      if(!db.objectStoreNames.contains('extractions')){const s=db.createObjectStore('extractions',{keyPath:'id',autoIncrement:true});s.createIndex('base','baseNumber',{unique:false});}
+      if(!db.objectStoreNames.contains('checklists')){const s=db.createObjectStore('checklists',{keyPath:'id',autoIncrement:true});s.createIndex('base','baseNumber',{unique:false});}
+    };
+    r.onsuccess=e=>res(e.target.result);
+    r.onerror=e=>rej(e.target.error);
+  });
 }
-function openDB(){ return Promise.resolve(null); } // no-op — storage is server-backed now
-async function getAll(store){ return (await apiJSON('/api/data/'+store))||[]; }
-async function put(store,val){ const j=await apiJSON('/api/data/'+store,{method:'POST',body:JSON.stringify(val)}); return j&&j.id; }
-async function del(store,key){ await apiJSON('/api/data/'+store+'?id='+encodeURIComponent(key),{method:'DELETE'}); }
-// headers for the Anthropic proxy — attach the user's own key when the firm has no server key
-function proxyHeaders(){ const h={'content-type':'application/json'}; if(cfg.key) h['x-user-anthropic-key']=cfg.key; return h; }
-function needsKey(){ return !(AUTH.serverKey) && !cfg.key; }
+function tx(store,mode){return DB.transaction(store,mode).objectStore(store);}
+function put(store,val){return new Promise((res,rej)=>{const r=tx(store,'readwrite').put(val);r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error);});}
+function getAll(store){return new Promise((res,rej)=>{const r=tx(store,'readonly').getAll();r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error);});}
+function del(store,key){return new Promise((res,rej)=>{const r=tx(store,'readwrite').delete(key);r.onsuccess=()=>res();r.onerror=()=>rej(r.error);});}
+function needsKey(){ return !cfg.key; }
 
 /* ---------- helpers ---------- */
 function toast(msg,kind){const t=document.createElement('div');t.className='toast '+(kind||'');t.textContent=msg;document.body.appendChild(t);setTimeout(()=>t.remove(),3800);}
@@ -658,11 +603,13 @@ async function runModel(spec,section,sub,priorFindings,maxTokens){
   return callAnthropic(blocks,maxTokens);
 }
 
-/* ---------- Anthropic (through /api/anthropic — the key lives on the server) ---------- */
+/* ---------- Anthropic (direct from the browser with your own key) ---------- */
 async function callAnthropic(contentBlocks,maxTokens){
+  const key=cfg.key; if(!key) throw new Error('No API key set — add it in Settings.');
   const body={model:cfg.model,max_tokens:maxTokens||8000,messages:[{role:'user',content:contentBlocks}]};
-  const r=await fetch('/api/anthropic',{method:'POST',headers:proxyHeaders(),body:JSON.stringify(body)});
-  if(r.status===401){ AUTH.user=null; showLogin(); throw new Error('Please sign in.'); }
+  const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',
+    headers:{'content-type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+    body:JSON.stringify(body)});
   if(!r.ok){let detail='';try{const j=await r.json();detail=(j.error&&j.error.message)||JSON.stringify(j);}catch(e){detail=await r.text();}throw new Error('API '+r.status+': '+detail);}
   const j=await r.json();
   const text=(j.content||[]).filter(b=>b.type==='text').map(b=>b.text).join('');
@@ -832,15 +779,17 @@ function shouldUseVisionPage(text,mode,lowText=120){
   return (text||'').trim().length<lowText;
 }
 
-/* ---- plain-text LLM call (Anthropic via proxy) — one per page + the overview ---- */
+/* ---- plain-text LLM call (Anthropic direct) — one per page + the overview ---- */
 async function llmText(system,userText,imageDataUrl,maxTokens){
+  const key=cfg.key; if(!key) throw new Error('No API key set — add it in Settings.');
   const content=[];
   if(imageDataUrl) content.push({type:'image',source:{type:'base64',media_type:'image/jpeg',data:imageDataUrl.split(',')[1]}});
   content.push({type:'text',text:userText});
   // no `temperature` — some Anthropic models reject it ("temperature is deprecated for this model").
   const body={model:cfg.model,max_tokens:maxTokens||1200,system,messages:[{role:'user',content}]};
-  const r=await fetch('/api/anthropic',{method:'POST',headers:proxyHeaders(),body:JSON.stringify(body)});
-  if(r.status===401){ AUTH.user=null; showLogin(); throw new Error('Please sign in.'); }
+  const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',
+    headers:{'content-type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+    body:JSON.stringify(body)});
   if(!r.ok){let d='';try{const j=await r.json();d=(j.error&&j.error.message)||JSON.stringify(j);}catch(e){d=await r.text();}throw new Error('API '+r.status+': '+d);}
   const j=await r.json();
   return (j.content||[]).filter(b=>b.type==='text').map(b=>b.text).join('').trim();
@@ -1724,48 +1673,26 @@ function switchTab(name){
   if(name==='log') refreshLog();
   if(name==='extractions') refreshExtractions();
   if(name==='checklists') refreshChecklists();
-  if(name==='admin') refreshAdmin();
 }
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>switchTab(b.dataset.tab));
 
-/* ---------- Admin (projects + users) ---------- */
-async function refreshAdmin(){
-  if(!AUTH.user||AUTH.user.role!=='admin') return;
-  let projects=[], users=[];
-  try{ projects=await (await fetch('/api/admin/projects')).json(); users=await (await fetch('/api/admin/users')).json(); }
-  catch(e){ toast('Admin load failed: '+e.message,'err'); return; }
-  const sel=$('adminUserProject');
-  sel.innerHTML=projects.map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('')||'<option value="">(create a project first)</option>';
-  $('adminProjList').innerHTML=projects.length
-    ? '<table><thead><tr><th>Name</th><th>Users</th><th>Created</th></tr></thead><tbody>'+projects.map(p=>`<tr><td><b>${esc(p.name)}</b></td><td>${p.user_count||0}</td><td class="muted">${esc(new Date(p.created_at).toLocaleString())}</td></tr>`).join('')+'</tbody></table>'
-    : '<div class="empty">No projects yet.</div>';
-  $('adminUserList').innerHTML=users.length
-    ? '<table><thead><tr><th>Email</th><th>Role</th><th>Project</th><th>Created</th></tr></thead><tbody>'+users.map(u=>`<tr><td>${esc(u.email)}</td><td>${esc(u.role)}</td><td>${esc(u.project_name||'—')}</td><td class="muted">${esc(new Date(u.created_at).toLocaleString())}</td></tr>`).join('')+'</tbody></table>'
-    : '<div class="empty">No users yet.</div>';
-}
-async function adminPost(url,body){
-  const r=await fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
-  const j=await r.json().catch(()=>({}));
-  if(!r.ok) throw new Error(j.error||('HTTP '+r.status));
-  return j;
-}
 document.body.addEventListener('click',e=>{
   const g=e.target.closest('[data-goto]'); if(g){switchTab(g.dataset.goto);return;}
-  const u=e.target.closest('[data-usespec]'); if(u){useSpec(u.dataset.usespec);return;}
-  const ds=e.target.closest('[data-delspec]'); if(ds){delSpec(ds.dataset.delspec);return;}
-  const vr=e.target.closest('[data-viewrev]'); if(vr){viewReview(vr.dataset.viewrev);return;}
-  const dr=e.target.closest('[data-delrev]'); if(dr){if(confirm('Delete this review?'))del('reviews',dr.dataset.delrev).then(refreshLog);return;}
-  const ed=e.target.closest('[data-export-doc]'); if(ed){exportDoc(ed.dataset.exportDoc);return;}
-  const em=e.target.closest('[data-export-md]'); if(em){exportMd(em.dataset.exportMd);return;}
-  const xd=e.target.closest('[data-ext-doc]'); if(xd){ exportExtractionDoc(xd.dataset.extDoc); return; }
-  const xm=e.target.closest('[data-ext-md]'); if(xm){ exportExtractionMd(xm.dataset.extMd); return; }
-  const ve=e.target.closest('[data-viewext]'); if(ve){ viewExtraction(ve.dataset.viewext); return; }
-  const de=e.target.closest('[data-delext]'); if(de){ if(confirm('Delete this saved extraction?')) del('extractions',de.dataset.delext).then(refreshExtractions); return; }
-  const cd=e.target.closest('[data-cl-doc]'); if(cd){ exportChecklistDoc(cd.dataset.clDoc); return; }
-  const cm=e.target.closest('[data-cl-md]'); if(cm){ exportChecklistMd(cm.dataset.clMd); return; }
-  const vc=e.target.closest('[data-viewcl]'); if(vc){ viewChecklist(vc.dataset.viewcl); return; }
-  const dc=e.target.closest('[data-delcl]'); if(dc){ if(confirm('Delete this saved checklist?')) del('checklists',dc.dataset.delcl).then(refreshChecklists); return; }
-  const lo=e.target.closest('[data-locate]'); if(lo){const [rid,fi]=lo.dataset.locate.split(':');openSpecLocate(rid,+fi);return;}
+  const u=e.target.closest('[data-usespec]'); if(u){useSpec(+u.dataset.usespec);return;}
+  const ds=e.target.closest('[data-delspec]'); if(ds){delSpec(+ds.dataset.delspec);return;}
+  const vr=e.target.closest('[data-viewrev]'); if(vr){viewReview(+vr.dataset.viewrev);return;}
+  const dr=e.target.closest('[data-delrev]'); if(dr){if(confirm('Delete this review?'))del('reviews',+dr.dataset.delrev).then(refreshLog);return;}
+  const ed=e.target.closest('[data-export-doc]'); if(ed){exportDoc(+ed.dataset.exportDoc);return;}
+  const em=e.target.closest('[data-export-md]'); if(em){exportMd(+em.dataset.exportMd);return;}
+  const xd=e.target.closest('[data-ext-doc]'); if(xd){ exportExtractionDoc(+xd.dataset.extDoc); return; }
+  const xm=e.target.closest('[data-ext-md]'); if(xm){ exportExtractionMd(+xm.dataset.extMd); return; }
+  const ve=e.target.closest('[data-viewext]'); if(ve){ viewExtraction(+ve.dataset.viewext); return; }
+  const de=e.target.closest('[data-delext]'); if(de){ if(confirm('Delete this saved extraction?')) del('extractions',+de.dataset.delext).then(refreshExtractions); return; }
+  const cd=e.target.closest('[data-cl-doc]'); if(cd){ exportChecklistDoc(+cd.dataset.clDoc); return; }
+  const cm=e.target.closest('[data-cl-md]'); if(cm){ exportChecklistMd(+cm.dataset.clMd); return; }
+  const vc=e.target.closest('[data-viewcl]'); if(vc){ viewChecklist(+vc.dataset.viewcl); return; }
+  const dc=e.target.closest('[data-delcl]'); if(dc){ if(confirm('Delete this saved checklist?')) del('checklists',+dc.dataset.delcl).then(refreshChecklists); return; }
+  const lo=e.target.closest('[data-locate]'); if(lo){const [rid,fi]=lo.dataset.locate.split(':');openSpecLocate(+rid,+fi);return;}
   const fp=e.target.closest('[data-finding-page]'); if(fp){
     const pg=parseInt(fp.dataset.findingPage,10);
     if(pg){ if($('pdfPanel').classList.contains('hidden')) showSplit(true);
@@ -1818,7 +1745,7 @@ $('exportAllBtn').onclick=exportAllCsv;
 
 /* settings */
 $('saveSettings').onclick=()=>{
-  if(!AUTH.serverKey) cfg.key=$('apiKey').value.trim();
+  cfg.key=$('apiKey').value.trim();
   cfg.model=$('model').value;
   cfg.reviewMaxTokens=parseInt($('reviewMaxTokens').value,10)||16000;
   cfg.prompt=$('promptTpl').value;
@@ -1839,68 +1766,21 @@ $('resetStep1Prompts').onclick=()=>{
 $('resetChecklistPrompt').onclick=()=>{$('checklistPromptTpl').value=DEFAULT_CHECKLIST_PROMPT;cfg.checklistPromptTpl=DEFAULT_CHECKLIST_PROMPT;};
 $('testKey').onclick=async()=>{
   cfg.key=$('apiKey').value.trim(); // pick up whatever is typed before testing
+  if(!cfg.key){$('settingsStatus').innerHTML='<span style="color:var(--bad)">Enter your API key first.</span>';return;}
   $('settingsStatus').innerHTML='<span class="spinner"></span> Testing…';
   try{
-    const r=await fetch('/api/anthropic',{method:'POST',headers:proxyHeaders(),body:JSON.stringify({model:$('model').value,max_tokens:8,messages:[{role:'user',content:'ping'}]})});
+    const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',
+      headers:{'content-type':'application/json','x-api-key':cfg.key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+      body:JSON.stringify({model:$('model').value,max_tokens:8,messages:[{role:'user',content:'ping'}]})});
     if(r.ok)$('settingsStatus').innerHTML='<span style="color:var(--ok)">Connection OK ✓</span>';
     else{const j=await r.json().catch(()=>({}));$('settingsStatus').innerHTML='<span style="color:var(--bad)">'+r.status+': '+esc((j.error&&j.error.message)||'failed')+'</span>';}
   }catch(e){$('settingsStatus').innerHTML='<span style="color:var(--bad)">'+esc(e.message)+'</span>';}
 };
-$('signOutBtn').onclick=async()=>{ try{await fetch('/api/auth/logout',{method:'POST'});}catch(e){} AUTH.user=null; location.reload(); };
-$('adminCreateProj').onclick=async()=>{
-  const name=$('adminProjName').value.trim();
-  if(!name){ $('adminProjStatus').textContent='Enter a name.'; return; }
-  $('adminProjStatus').innerHTML='<span class="spinner"></span> Creating…';
-  try{ await adminPost('/api/admin/projects',{name}); $('adminProjName').value=''; $('adminProjStatus').textContent='Created.'; await refreshAdmin(); toast('Project created','ok'); }
-  catch(e){ $('adminProjStatus').innerHTML='<span style="color:var(--bad)">'+esc(e.message)+'</span>'; }
-};
-$('adminCreateUser').onclick=async()=>{
-  const email=$('adminUserEmail').value.trim(), role=$('adminUserRole').value, projectId=$('adminUserProject').value||null;
-  if(!email){ $('adminUserStatus').textContent='Enter an email.'; return; }
-  $('adminUserStatus').innerHTML='<span class="spinner"></span> Creating…';
-  try{
-    const j=await adminPost('/api/admin/users',{email,role,projectId});
-    $('adminUserEmail').value='';
-    $('adminUserStatus').innerHTML='<span style="color:var(--ok)">Created '+esc(email)+' — temporary password: <b>'+esc(j.tempPassword)+'</b> (share it now; it isn’t shown again)</span>';
-    await refreshAdmin(); toast('User created','ok');
-  }catch(e){ $('adminUserStatus').innerHTML='<span style="color:var(--bad)">'+esc(e.message)+'</span>'; }
-};
+$('wipeData').onclick=async()=>{if(!confirm('Erase ALL specs, reviews, extractions, and checklists from this browser? This cannot be undone.'))return;indexedDB.deleteDatabase('submittal_review');setTimeout(()=>location.reload(),300);};
 
-/* ---------- auth gate + boot ---------- */
-const AUTH={user:null,serverKey:false};
-function showLogin(msg){
-  const el=$('loginOverlay'); if(el){ el.classList.remove('hidden'); if(msg)$('loginErr').textContent=msg; }
-}
-function hideLogin(){ const el=$('loginOverlay'); if(el) el.classList.add('hidden'); }
-async function doLogin(){
-  const email=$('loginEmail').value.trim(), password=$('loginPassword').value;
-  $('loginErr').textContent=''; $('loginBtn').disabled=true;
-  try{
-    const r=await fetch('/api/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email,password})});
-    if(!r.ok){ const j=await r.json().catch(()=>({})); $('loginErr').textContent=j.error||'Login failed'; return; }
-    await boot();
-  }catch(e){ $('loginErr').textContent=e.message; }
-  finally{ $('loginBtn').disabled=false; }
-}
-function applyAuthUI(){
-  const u=AUTH.user;
-  document.querySelector('nav').style.display=u?'':'none';
-  document.querySelector('main').style.display=u?'':'none';
-  $('adminNavBtn').style.display=(u&&u.role==='admin')?'':'none';
-  $('userBadge').textContent=u?(u.email+(u.projectName?(' · '+u.projectName):(u.role==='admin'?' · admin':''))):'';
-  $('accountInfo').textContent=u?(`Signed in as ${u.email} (${u.role})`+(u.projectName?`, project “${u.projectName}”`:'')):'';
-}
-async function boot(){
-  const me=await (await fetch('/api/auth/me')).json();
-  AUTH.user=me.user; AUTH.serverKey=!!me.serverKey;
-  if(!AUTH.user){ applyAuthUI(); showLogin(); return; }
-  hideLogin(); applyAuthUI();
-  // BYOK: show the key field only when the firm hasn't configured a server key
-  $('apiKeyWrap').classList.toggle('hidden',AUTH.serverKey);
-  $('serverKeyNote').classList.toggle('hidden',!AUTH.serverKey);
+/* ---------- init ---------- */
+(async function init(){
   $('apiKey').value=cfg.key;
-  if(needsKey()) toast('Add your Anthropic API key in Settings to run reviews.','err');
-  // populate settings fields
   $('model').value=cfg.model;
   $('reviewMaxTokens').value=cfg.reviewMaxTokens;
   $('visionMode').value=cfg.visionMode;
@@ -1911,14 +1791,9 @@ async function boot(){
   $('synthSystemTpl').value=cfg.synthSystem;
   $('synthPromptTpl').value=cfg.synthPromptTpl;
   $('checklistPromptTpl').value=cfg.checklistPromptTpl;
-  try{
-    await refreshSpecUI(); updateSpecBadge(); renderSectionList(); await refreshLog();
-  }catch(e){ toast('Could not load your project data: '+e.message,'err'); }
-}
-(async function init(){
-  $('loginBtn').onclick=doLogin;
-  $('loginPassword').addEventListener('keydown',e=>{ if(e.key==='Enter') doLogin(); });
-  await boot();
+  DB=await openDB();
+  await refreshSpecUI(); updateSpecBadge(); renderSectionList(); refreshLog();
+  if(needsKey()) toast('Add your Anthropic API key in Settings to run reviews.','err');
 })();
 </script>
 </body>

@@ -2,20 +2,6 @@
   "name": "ai-submittal-review",
   "version": "2.0.0",
   "private": true,
-  "type": "module",
-  "description": "AI submittal review against project specifications — web app (Vercel), powered by Anthropic Claude.",
-  "author": "AI Submittal Review",
-  "license": "MIT",
-  "scripts": {
-    "dev": "vercel dev",
-    "migrate": "node scripts/migrate.js",
-    "seed": "node scripts/seed-admin.js"
-  },
-  "dependencies": {
-    "jose": "^5.9.6",
-    "pg": "^8.13.1"
-  },
-  "devDependencies": {
-    "vercel": "^39.0.0"
-  }
+  "description": "AI submittal review — static web app (browser-only, BYOK Anthropic key).",
+  "license": "MIT"
 }
