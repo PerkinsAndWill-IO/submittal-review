@@ -2,6 +2,7 @@
   "name": "ai-submittal-review",
   "version": "2.0.0",
   "private": true,
-  "description": "AI submittal review — static web app (browser-only, BYOK Anthropic key).",
+  "type": "module",
+  "description": "AI submittal review — web app (browser storage, BYOK Anthropic key, Perkins&Will Mantle SSO).",
   "license": "MIT"
 }

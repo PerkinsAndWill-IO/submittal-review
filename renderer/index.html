@@ -135,13 +135,28 @@
 </style>
 </head>
 <body>
+
+<!-- ============ SSO SIGN-IN OVERLAY ============ -->
+<div id="ssoOverlay" class="modal hidden">
+  <div class="modalcard" style="max-width:420px">
+    <div class="modalhead">AI Submittal Review</div>
+    <div class="modalbody" style="text-align:center">
+      <p class="muted" style="margin:0 0 16px">Sign in with your Perkins&amp;Will account to continue.</p>
+      <button class="btn" id="ssoSignInBtn" style="width:100%;padding:11px">Sign in with Perkins&amp;Will</button>
+      <div class="statusline" id="ssoErr" style="color:var(--bad);margin-top:12px"></div>
+    </div>
+  </div>
+</div>
+
 <header>
   <h1>AI Submittal Review</h1>
   <span class="sub">technical review against project spec</span>
   <span class="spacer"></span>
+  <span class="specbadge hidden" id="userBadge" style="margin-right:8px"></span>
+  <a class="link hidden" id="signOutLink" style="margin-right:14px;font-size:12px">Sign out</a>
   <span class="specbadge" id="specBadge">No spec loaded</span>
 </header>
-<nav>
+<nav class="hidden">
   <button data-tab="review" class="active">Review</button>
   <button data-tab="log">Review Log</button>
   <button data-tab="extractions">Extractions</button>
@@ -149,7 +164,7 @@
   <button data-tab="spec">Project Spec</button>
   <button data-tab="settings">Settings</button>
 </nav>
-<main>
+<main class="hidden">
 
 <!-- ============ REVIEW TAB ============ -->
 <section class="tab active" id="tab-review">
@@ -1778,6 +1793,61 @@ $('testKey').onclick=async()=>{
 };
 $('wipeData').onclick=async()=>{if(!confirm('Erase ALL specs, reviews, extractions, and checklists from this browser? This cannot be undone.'))return;indexedDB.deleteDatabase('submittal_review');setTimeout(()=>location.reload(),300);};
 
+/* ---------- Perkins&Will Mantle SSO (ported from first-pw-app; token exchange proxied server-side) ---------- */
+const SSO={cfg:null,user:null};
+async function loadSSOConfig(){ SSO.cfg=await (await fetch('/api/sso')).json(); return SSO.cfg; }
+function signIn(){
+  const c=SSO.cfg||{};
+  if(!c.configured){ $('ssoErr').textContent='SSO isn’t configured on the server yet (set the MANTLE_* environment variables in Vercel).'; return; }
+  const state=crypto.randomUUID();
+  localStorage.setItem('auth:state',state);
+  const u=new URL('/oauth/authorize', c.mantleUrl);
+  u.search=new URLSearchParams([['client_id',c.clientId],['redirect_uri',c.redirectUri],['response_type','code'],['state',state]]).toString();
+  window.location.href=u.toString();
+}
+async function handleRedirect(){
+  const p=new URLSearchParams(location.search);
+  const code=p.get('code'), state=p.get('state');
+  if(!code||!state) return;
+  const stored=localStorage.getItem('auth:state');
+  history.replaceState({},document.title,location.pathname); // clean URL so refresh won't re-exchange
+  if(stored!==state) throw new Error('Sign-in state mismatch — please try again.');
+  const r=await fetch('/api/sso',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code})});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok||!d.access_token) throw new Error(d.error||'Sign-in failed.');
+  localStorage.setItem('auth:token',d.access_token);
+  localStorage.removeItem('auth:state');
+}
+async function getUser(token){
+  const base=(SSO.cfg&&SSO.cfg.mantleUrl||'').replace(/\/$/,'');
+  const r=await fetch(base+'/graphql',{method:'POST',
+    headers:{'content-type':'application/json','authorization':'Bearer '+token},
+    body:JSON.stringify({query:'query GetUser{ user { id username firstName lastName } }'})});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok||d.errors||!(d.data&&d.data.user)) throw new Error('Session expired.');
+  return d.data.user;
+}
+function signOut(){ localStorage.removeItem('auth:token'); localStorage.removeItem('auth:state'); location.href=location.pathname; }
+function showSignIn(msg){
+  $('ssoOverlay').classList.remove('hidden');
+  document.querySelector('nav').classList.add('hidden'); document.querySelector('main').classList.add('hidden');
+  if(msg) $('ssoErr').textContent=msg;
+}
+function showApp(){
+  $('ssoOverlay').classList.add('hidden');
+  document.querySelector('nav').classList.remove('hidden'); document.querySelector('main').classList.remove('hidden');
+  const u=SSO.user||{};
+  const name=((u.firstName||'')+' '+(u.lastName||'')).trim()||u.username||'';
+  $('userBadge').textContent=name; $('userBadge').classList.remove('hidden'); $('signOutLink').classList.remove('hidden');
+}
+async function authGate(){
+  try{ await loadSSOConfig(); }catch(e){ SSO.cfg={configured:false}; }
+  try{ await handleRedirect(); }catch(e){ showSignIn(e.message); return false; }
+  const token=localStorage.getItem('auth:token');
+  if(token){ try{ SSO.user=await getUser(token); return true; }catch(e){ localStorage.removeItem('auth:token'); } }
+  return false;
+}
+
 /* ---------- init ---------- */
 (async function init(){
   $('apiKey').value=cfg.key;
@@ -1789,9 +1859,14 @@ $('wipeData').onclick=async()=>{if(!confirm('Erase ALL specs, reviews, extractio
   $('pageSystemTpl').value=cfg.pageSystem;
   $('pagePromptTpl').value=cfg.pagePrompt;
   $('synthSystemTpl').value=cfg.synthSystem;
-  $('synthPromptTpl').value=cfg.synthPromptTpl;
   $('checklistPromptTpl').value=cfg.checklistPromptTpl;
+  $('synthPromptTpl').value=cfg.synthPromptTpl;
+  $('ssoSignInBtn').onclick=signIn;
+  $('signOutLink').onclick=signOut;
   DB=await openDB();
+  const authed=await authGate();
+  if(!authed){ showSignIn(); return; }
+  showApp();
   await refreshSpecUI(); updateSpecBadge(); renderSectionList(); refreshLog();
   if(needsKey()) toast('Add your Anthropic API key in Settings to run reviews.','err');
 })();

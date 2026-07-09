@@ -1,25 +1,35 @@
-# AI Submittal Review — Web (browser-only)
+# AI Submittal Review — Web
 
-A static single-page web app for reviewing construction submittals against a project spec,
-powered by **Anthropic Claude**. No server, no login, no database — everything runs in the
-browser:
+A single-page web app for reviewing construction submittals against a project spec, powered by
+**Anthropic Claude**, gated behind **Perkins&Will Mantle SSO**.
 
-- **Storage:** each browser's own **IndexedDB** (specs, reviews, extractions, checklists live
-  on that device; not synced or shared).
-- **AI:** calls go **directly from the browser to Anthropic** using **your own API key**, which
-  you paste in **Settings** (stored only in that browser, never sent anywhere else).
-- **Hosting:** deploys as pure static files on Vercel (or any static host) — `vercel.json` points
-  the output at `renderer/`.
+- **Auth:** Mantle OAuth (`/oauth/authorize` → code → token). The token exchange runs in one tiny
+  serverless function (`api/sso.js`) so the **client secret stays in server env**, never in the
+  browser or the repo. Sign-in/getUser/sign-out are client-side (ported from `first-pw-app`).
+- **Storage:** each browser's own **IndexedDB** (specs, reviews, extractions, checklists live on
+  that device; not synced or shared).
+- **AI:** calls go **directly from the browser to Anthropic** using **your own API key**, pasted in
+  **Settings** (stored only in that browser).
+
+## SSO setup (Vercel env vars — scope: All)
+Create/inspect the Mantle app credentials per `first-pw-app`'s README, then set:
+- `MANTLE_API_URL` — e.g. `https://mantle.pwdevs.net`
+- `MANTLE_CLIENT_ID`
+- `MANTLE_CLIENT_SECRET`
+- `MANTLE_REDIRECT_URI` — the app's URL, and it **must exactly match** a redirect URI registered on
+  the Mantle app (register the production domain, e.g. `https://submittal-review.vercel.app`).
+
+Until these are set, the sign-in button shows "SSO isn't configured on the server yet."
 
 ## Use it
-1. Open the site → **Settings** → paste your **Anthropic API key** → Save (Test connection to verify).
-2. **Project Spec** → load the Project Manual PDF once (parsed into MasterFormat sections).
-3. **Review** → drop a submittal PDF → Step 1 Extract → Step 2 Checklist → Step 3 Review.
-4. Saved reviews/extractions/checklists appear in their tabs; export to Word/Markdown.
+1. Open the site → **Sign in with Perkins&Will**.
+2. **Settings** → paste your **Anthropic API key** → Save (Test connection to verify).
+3. **Project Spec** → load the Project Manual PDF once (parsed into MasterFormat sections).
+4. **Review** → drop a submittal PDF → Step 1 Extract → Step 2 Checklist → Step 3 Review.
 
 ## Deploy
-Static site — no build. On Vercel: framework preset *Other*, output directory `renderer` (already
-set in `vercel.json`). Push the branch and it deploys.
+On Vercel: framework preset *Other*, output directory `renderer` (set in `vercel.json`);
+`api/sso.js` deploys automatically as a serverless function. Push the branch to deploy.
 
 ## Notes
 - **Data is per-browser.** Clearing site data or using another device/browser starts fresh.
