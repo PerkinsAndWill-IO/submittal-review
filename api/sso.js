@@ -13,10 +13,12 @@
 //   MANTLE_CLIENT_SECRET
 //   MANTLE_REDIRECT_URI  must exactly match a redirect URI registered on the Mantle app
 export default async function handler(req, res) {
-  const mantleUrl = process.env.MANTLE_API_URL;
-  const clientId = process.env.MANTLE_CLIENT_ID;
-  const redirectUri = process.env.MANTLE_REDIRECT_URI;
-  const clientSecret = process.env.MANTLE_CLIENT_SECRET;
+  // Accept either spelling: MANTLE_* (correct) or MANTEL_* (common typo).
+  const env = (a, b) => process.env[a] || process.env[b];
+  const mantleUrl = env('MANTLE_API_URL', 'MANTEL_API_URL');
+  const clientId = env('MANTLE_CLIENT_ID', 'MANTEL_CLIENT_ID');
+  const redirectUri = env('MANTLE_REDIRECT_URI', 'MANTEL_REDIRECT_URI');
+  const clientSecret = env('MANTLE_CLIENT_SECRET', 'MANTEL_CLIENT_SECRET');
 
   if (req.method === 'GET') {
     res.status(200).json({
