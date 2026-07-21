@@ -336,20 +336,26 @@
 <section class="tab" id="tab-settings">
   <div class="card">
     <h2>Model</h2>
-    <div class="desc">Reviews run on Anthropic Claude, called directly from your browser with your own key.</div>
-    <div style="margin-bottom:14px">
-      <label>Your Anthropic API key</label>
-      <input type="password" id="apiKey" placeholder="sk-ant-…">
-      <div class="muted" style="margin-top:5px">Stored only in this browser (this device). Reviews are billed to your own Anthropic account.</div>
+    <div class="desc">Reviews run on the provider you pick here, called directly from your browser with your own key. Each provider's key and model are remembered separately, so you can switch back and forth without re-entering anything.</div>
+    <div class="row" style="margin-bottom:14px">
+      <div style="flex:0 0 240px;min-width:200px">
+        <label>Provider</label>
+        <select id="provider">
+          <option value="anthropic">Anthropic Claude</option>
+          <option value="kimi">Kimi (Moonshot)</option>
+        </select>
+      </div>
+      <div>
+        <label id="apiKeyLabel">API key</label>
+        <input type="password" id="apiKey">
+        <div class="muted" style="margin-top:5px" id="apiKeyHelp"></div>
+      </div>
     </div>
     <div class="row">
       <div>
         <label>Model</label>
-        <select id="model">
-          <option value="claude-opus-4-8">claude-opus-4-8 (most thorough)</option>
-          <option value="claude-sonnet-4-6" selected>claude-sonnet-4-6 (balanced — recommended)</option>
-          <option value="claude-haiku-4-5-20251001">claude-haiku-4-5 (fastest / cheapest)</option>
-        </select>
+        <select id="model"></select>
+        <div class="muted hidden" id="visionWarn" style="margin-top:5px;color:var(--warn)">This model can't read images — Step 1 will describe pages from their text layer only, so scanned drawings and photos will be missed.</div>
       </div>
       <div>
         <label>Max review output tokens</label>
@@ -458,17 +464,59 @@ Cover, where present:
 
 For each item, quote the EXACT spec wording it comes from (specText) and its reference (e.g. 1.4.A.2). Also list any RELATED specification sections this section references that a reviewer should also consult.`;
 
+/* ---------- providers ----------
+   Both are called directly from the browser with the user's own key:
+   - Anthropic: needs the `anthropic-dangerous-direct-browser-access` header.
+   - Kimi (Moonshot): OpenAI-compatible endpoint; sends CORS headers for any origin.
+   `vision` marks models that can read page images — Step 1 falls back to text-only without it. */
+const PROVIDERS={
+  anthropic:{
+    label:'Anthropic Claude',
+    keyPlaceholder:'sk-ant-…',
+    keyHelp:'Get one at console.anthropic.com. Reviews are billed to your own Anthropic account.',
+    defaultModel:'claude-sonnet-4-6',
+    models:[
+      {id:'claude-opus-4-8',   label:'claude-opus-4-8 (most thorough)',        vision:true},
+      {id:'claude-sonnet-4-6', label:'claude-sonnet-4-6 (balanced — recommended)',vision:true},
+      {id:'claude-haiku-4-5-20251001',label:'claude-haiku-4-5 (fastest / cheapest)',vision:true},
+    ],
+  },
+  kimi:{
+    label:'Kimi (Moonshot)',
+    keyPlaceholder:'sk-…',
+    keyHelp:'Get one at platform.kimi.ai. Reviews are billed to your own Moonshot account.',
+    defaultModel:'kimi-k2.6',
+    models:[
+      {id:'kimi-k3',        label:'kimi-k3 (most capable · 1M context)',        vision:true},
+      {id:'kimi-k2.6',      label:'kimi-k2.6 (balanced — recommended)',         vision:true},
+      {id:'kimi-k2.5',      label:'kimi-k2.5 (older)',                          vision:true},
+      {id:'kimi-k2.7-code', label:'kimi-k2.7-code (no vision — text only)',     vision:false},
+    ],
+  },
+};
+function providerDef(p){ return PROVIDERS[p]||PROVIDERS.anthropic; }
+/* "kimi-k2.6 (Kimi (Moonshot))" — recorded on each review so the log shows what ran it */
+function modelLabel(){ return cfg.model+' · '+providerDef(cfg.provider).label; }
+/* Does the selected model accept page images? Drives Step 1's vision pass. */
+function modelSupportsVision(){
+  const m=providerDef(cfg.provider).models.find(x=>x.id===cfg.model);
+  return m?m.vision:true; // unknown/custom model — assume yes, the API will say otherwise
+}
+
 /* ---------- state ---------- */
 let DB=null, SPEC=null /*current spec version*/, CURSUB=null /*parsed submittal*/;
 const $=id=>document.getElementById(id);
 const cfg={
-  // Anthropic only; calls go directly from the browser with the user's own key.
-  get provider(){return 'anthropic'},
-  // the user's own Anthropic key (only used when the firm hasn't configured a server key).
-  get key(){return localStorage.getItem('sr_key')||''},
-  set key(v){localStorage.setItem('sr_key',v)},
-  get model(){return localStorage.getItem('sr_model')||'claude-sonnet-4-6'},
-  set model(v){localStorage.setItem('sr_model',v)},
+  // which provider the reviews run on: 'anthropic' | 'kimi'
+  get provider(){return localStorage.getItem('sr_provider')||'anthropic'},
+  set provider(v){localStorage.setItem('sr_provider',v)},
+  // Keys and models are stored PER PROVIDER so switching back and forth doesn't lose either one.
+  // ('sr_key' / 'sr_model' are the pre-multi-provider names — read once as a fallback so existing
+  //  browsers keep working after this upgrade.)
+  get key(){return localStorage.getItem('sr_key_'+this.provider)||(this.provider==='anthropic'?(localStorage.getItem('sr_key')||''):'')},
+  set key(v){localStorage.setItem('sr_key_'+this.provider,v)},
+  get model(){return localStorage.getItem('sr_model_'+this.provider)||(this.provider==='anthropic'?(localStorage.getItem('sr_model')||''):'')||providerDef(this.provider).defaultModel},
+  set model(v){localStorage.setItem('sr_model_'+this.provider,v)},
   get prompt(){return localStorage.getItem('sr_prompt')||DEFAULT_PROMPT},
   set prompt(v){localStorage.setItem('sr_prompt',v)},
   get pdfLimit(){return parseFloat(localStorage.getItem('sr_pdflimit')||'20')},
@@ -612,20 +660,51 @@ async function fileToBase64(file){
   return btoa(bin);
 }
 
-/* ---------- model dispatch (Anthropic only, via the server proxy) ---------- */
+/* ---------- model dispatch ---------- */
 async function runModel(spec,section,sub,priorFindings,maxTokens){
-  const {blocks}=await buildContent(spec,section,sub,priorFindings,'anthropic');
-  return callAnthropic(blocks,maxTokens);
+  const {blocks}=await buildContent(spec,section,sub,priorFindings,cfg.provider);
+  return callModelJSON(blocks,maxTokens);
 }
 
-/* ---------- Anthropic (direct from the browser with your own key) ---------- */
-async function callAnthropic(contentBlocks,maxTokens){
+/* Content blocks are authored in Anthropic's shape throughout the app; translate to the
+   OpenAI-compatible shape Kimi expects. Anthropic-only block types (raw `document` PDFs)
+   have no Kimi equivalent — buildContent never emits them for Kimi. */
+function toOpenAIContent(blocks){
+  const out=[];
+  for(const b of blocks){
+    if(b.type==='text') out.push({type:'text',text:b.text});
+    else if(b.type==='image'&&b.source&&b.source.type==='base64')
+      out.push({type:'image_url',image_url:{url:'data:'+b.source.media_type+';base64,'+b.source.data}});
+  }
+  return out;
+}
+/* Shared error surfacing — both APIs return {error:{message}} on failure. */
+async function apiError(r){
+  let d=''; try{const j=await r.json();d=(j.error&&j.error.message)||JSON.stringify(j);}catch(e){d=await r.text();}
+  return new Error('API '+r.status+': '+d);
+}
+
+/* Ask the model for a structured review/checklist and parse the JSON back out.
+   `json:true` turns on the provider's JSON mode where it has one. */
+async function callModelJSON(contentBlocks,maxTokens){
   const key=cfg.key; if(!key) throw new Error('No API key set — add it in Settings.');
+  if(cfg.provider==='kimi'){
+    const body={model:cfg.model,max_completion_tokens:maxTokens||8000,
+      response_format:{type:'json_object'}, // prompts already spell out the JSON shape
+      messages:[{role:'user',content:toOpenAIContent(contentBlocks)}]};
+    const r=await fetch('https://api.moonshot.ai/v1/chat/completions',{method:'POST',
+      headers:{'content-type':'application/json','authorization':'Bearer '+key},
+      body:JSON.stringify(body)});
+    if(!r.ok) throw await apiError(r);
+    const j=await r.json();
+    const ch=(j.choices&&j.choices[0])||{};
+    return parseJSON((ch.message&&ch.message.content)||'',ch.finish_reason==='length');
+  }
   const body={model:cfg.model,max_tokens:maxTokens||8000,messages:[{role:'user',content:contentBlocks}]};
   const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',
     headers:{'content-type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
     body:JSON.stringify(body)});
-  if(!r.ok){let detail='';try{const j=await r.json();detail=(j.error&&j.error.message)||JSON.stringify(j);}catch(e){detail=await r.text();}throw new Error('API '+r.status+': '+detail);}
+  if(!r.ok) throw await apiError(r);
   const j=await r.json();
   const text=(j.content||[]).filter(b=>b.type==='text').map(b=>b.text).join('');
   return parseJSON(text,j.stop_reason==='max_tokens');
@@ -669,17 +748,21 @@ function repairJSON(s){
 }
 
 /* ---------- build review content ---------- */
-/* Hybrid image delivery, by provider:
-   - Anthropic, size <= pdfLimit : attach the raw PDF (Claude reads text + page images natively).
-   - Anthropic, size  > pdfLimit : rasterize pages to image blocks (drawings preserved) + text supplement.
-   - Local + vision enabled       : send rendered page images + text supplement.
-   - Local, no vision             : extracted text only (tighter caps to fit local context). */
+/* Hybrid submittal delivery, in preference order:
+   - Step 1 extraction present    : feed the page descriptions (the normal path — runReview
+                                    always extracts first, so the branches below are fallbacks).
+   - Anthropic, size <= pdfLimit  : attach the raw PDF (Claude reads text + page images natively).
+   - Vision-capable model         : rasterize pages to image blocks (drawings preserved) + text.
+   - No vision                    : extracted text only. */
 async function buildContent(spec,section,sub,priorFindings,prov){
   const blocks=[]; let images=[];
-  const isAnthropic=(prov==='anthropic');
+  // only Anthropic accepts a raw PDF as a `document` block; Kimi has no equivalent
+  const canAttachPdf=(prov==='anthropic');
+  const canVision=modelSupportsVision();
   const sizeMB=sub.file.size/1048576;
-  const secCap=isAnthropic?120000:48000;
-  const subCap=isAnthropic?180000:48000;
+  // both providers' current models have large context windows (Claude 1M, Kimi 256k–1M)
+  const secCap=120000;
+  const subCap=180000;
   let submittalNote='';
   if(sub.extraction){
     // Step 1 already read the PDF page-by-page — feed those descriptions as the submittal content.
@@ -688,21 +771,16 @@ async function buildContent(spec,section,sub,priorFindings,prov){
     submittalNote=(`(The submittal was first read page-by-page by an AI vision/text pass; the descriptions below ARE the submittal content to review. `+
       `Page numbers are 1-based pages of the submittal PDF — cite them in your findings.)\n\n`+
       `OVERALL SUMMARY:\n${ex.overview}\n\n--- PAGE-BY-PAGE DESCRIPTIONS ---\n${perPage}`).slice(0,subCap);
-  }else if(isAnthropic && sizeMB<=cfg.pdfLimit){
+  }else if(canAttachPdf && sizeMB<=cfg.pdfLimit){
     const b64=await fileToBase64(sub.file);
     blocks.push({type:'document',source:{type:'base64',media_type:'application/pdf',data:b64}});
     submittalNote='(submittal attached above as a PDF document — read its text AND examine every drawing, detail and page image)';
-  }else if(isAnthropic){
-    // too large to attach raw: rasterize pages so drawings/images are not lost
+  }else if(canVision){
+    // can't attach the raw PDF: rasterize pages so drawings/images are not lost
     const {images:imgs,total,capped}=await pdfPageImages(sub.file);
     imgs.forEach(im=>blocks.push({type:'image',source:{type:'base64',media_type:'image/jpeg',data:im.dataUrl.split(',')[1]}}));
     const {pages}=await pdfToText(sub.file);
-    submittalNote=`(${sizeMB.toFixed(1)}MB PDF too large to attach raw — ${imgs.length}${capped?` of ${total}`:''} page images attached above${capped?'; remaining pages omitted':''}). Extracted text supplement:\n`+pages.join('\n').slice(0,subCap);
-  }else if(cfg.localVision){
-    const {images:imgs,total,capped}=await pdfPageImages(sub.file);
-    images=imgs;
-    const {pages}=await pdfToText(sub.file);
-    submittalNote=`(${imgs.length}${capped?` of ${total}`:''} submittal page images attached${capped?'; remaining pages omitted':''}). Extracted text supplement:\n`+pages.join('\n').slice(0,subCap);
+    submittalNote=`(${imgs.length}${capped?` of ${total}`:''} page images attached above${capped?'; remaining pages omitted':''}). Extracted text supplement:\n`+pages.join('\n').slice(0,subCap);
   }else{
     const {pages}=await pdfToText(sub.file);
     submittalNote='SUBMITTAL TEXT (extracted from the PDF):\n'+pages.join('\n').slice(0,subCap);
@@ -794,18 +872,30 @@ function shouldUseVisionPage(text,mode,lowText=120){
   return (text||'').trim().length<lowText;
 }
 
-/* ---- plain-text LLM call (Anthropic direct) — one per page + the overview ---- */
+/* ---- plain-text LLM call — one per page + the overview ---- */
 async function llmText(system,userText,imageDataUrl,maxTokens){
   const key=cfg.key; if(!key) throw new Error('No API key set — add it in Settings.');
   const content=[];
   if(imageDataUrl) content.push({type:'image',source:{type:'base64',media_type:'image/jpeg',data:imageDataUrl.split(',')[1]}});
   content.push({type:'text',text:userText});
-  // no `temperature` — some Anthropic models reject it ("temperature is deprecated for this model").
+  // no `temperature` — Anthropic models reject it, and Kimi only honours it on moonshot-v1.
+  if(cfg.provider==='kimi'){
+    // OpenAI-compatible: the system prompt is a message, not a top-level field.
+    const body={model:cfg.model,max_completion_tokens:maxTokens||1200,
+      messages:[{role:'system',content:system},{role:'user',content:toOpenAIContent(content)}]};
+    const r=await fetch('https://api.moonshot.ai/v1/chat/completions',{method:'POST',
+      headers:{'content-type':'application/json','authorization':'Bearer '+key},
+      body:JSON.stringify(body)});
+    if(!r.ok) throw await apiError(r);
+    const j=await r.json();
+    const ch=(j.choices&&j.choices[0])||{};
+    return (((ch.message&&ch.message.content)||'')+'').trim();
+  }
   const body={model:cfg.model,max_tokens:maxTokens||1200,system,messages:[{role:'user',content}]};
   const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',
     headers:{'content-type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
     body:JSON.stringify(body)});
-  if(!r.ok){let d='';try{const j=await r.json();d=(j.error&&j.error.message)||JSON.stringify(j);}catch(e){d=await r.text();}throw new Error('API '+r.status+': '+d);}
+  if(!r.ok) throw await apiError(r);
   const j=await r.json();
   return (j.content||[]).filter(b=>b.type==='text').map(b=>b.text).join('').trim();
 }
@@ -815,7 +905,7 @@ async function llmText(system,userText,imageDataUrl,maxTokens){
 async function extractSubmittal(file,visionMode,maxTokens,onProgress){
   maxTokens=maxTokens||cfg.maxTokensPage;
   const {pages:texts,numPages}=await pdfToText(file);
-  const visionCapable=(cfg.provider==='anthropic')||cfg.localVision; // only these can read page images
+  const visionCapable=modelSupportsVision(); // text-only models skip the image pass entirely
   let imgByPage={};
   if(visionCapable && visionMode!=='never'){
     // scale 2.0 matches the standalone PDF describer's render quality (sharper small text in drawings/charts)
@@ -844,7 +934,7 @@ async function extractSubmittal(file,visionMode,maxTokens,onProgress){
    Step-1 button and by runReview() (which auto-extracts if it hasn't been done). */
 async function doExtract(){
   if(!CURSUB){toast('Drop a submittal first.','err');return false;}
-  if(needsKey()){toast('Add your Anthropic API key in Settings first.','err');switchTab('settings');return false;}
+  if(needsKey()){toast('Add your '+providerDef(cfg.provider).label+' API key in Settings first.','err');switchTab('settings');return false;}
   const btn=$('extractBtn'); btn.disabled=true; $('runReviewBtn').disabled=true;
   $('extractProg').classList.remove('hidden');
   const bar=$('extractProg').firstElementChild; bar.style.width='0';
@@ -968,8 +1058,7 @@ function findRelatedSections(section,spec){
 }
 
 function checklistPrompt(spec,section,related,extraction){
-  const isAnthropic=cfg.provider==='anthropic';
-  const secCap=isAnthropic?80000:30000, relCap=isAnthropic?8000:3000;
+  const secCap=80000, relCap=8000;
   const relBlock=(related&&related.length)
     ? related.map(s=>`Related Section ${s.sectionCode} — ${s.title}\n${(s.text||'').slice(0,relCap)}`).join('\n\n')
     : '(none detected in the section text)';
@@ -985,7 +1074,7 @@ function checklistPrompt(spec,section,related,extraction){
 
 async function buildChecklist(spec,section,related,extraction){
   const prompt=checklistPrompt(spec,section,related,extraction);
-  const result=await callAnthropic([{type:'text',text:prompt}],cfg.reviewMaxTokens);
+  const result=await callModelJSON([{type:'text',text:prompt}],cfg.reviewMaxTokens);
   const checklist=Array.isArray(result.checklist)?result.checklist:[];
   // merge deterministically-detected related sections with any the model named
   const relMap={};
@@ -998,7 +1087,7 @@ async function buildChecklist(spec,section,related,extraction){
 
 async function doChecklist(){
   if(!CURSUB||!CURSUB.section){toast('Match a spec section first.','err');return false;}
-  if(needsKey()){toast('Add your Anthropic API key in Settings first.','err');switchTab('settings');return false;}
+  if(needsKey()){toast('Add your '+providerDef(cfg.provider).label+' API key in Settings first.','err');switchTab('settings');return false;}
   const btn=$('checklistBtn'); btn.disabled=true; $('runReviewBtn').disabled=true;
   $('checklistProg').classList.remove('hidden'); const bar=$('checklistProg').firstElementChild; bar.style.width='30%';
   $('checklistStatus').innerHTML='<span class="spinner"></span> Reading spec section + related sections…';
@@ -1372,7 +1461,7 @@ async function showResubmittalHint(base,rev){
 
 async function runReview(){
   if(!CURSUB||!CURSUB.section){toast('No spec section matched.','err');return;}
-  if(needsKey()){toast('Add your Anthropic API key in Settings first.','err');switchTab('settings');return;}
+  if(needsKey()){toast('Add your '+providerDef(cfg.provider).label+' API key in Settings first.','err');switchTab('settings');return;}
   const btn=$('runReviewBtn'); btn.disabled=true;
   try{
     // Step 1 — make sure the submittal has been read page-by-page; the review runs against that.
@@ -1394,17 +1483,15 @@ async function runReview(){
     $('reviewStatus').innerHTML='<span class="spinner"></span> Building request…';
     const prior=CURSUB.priorReview?CURSUB.priorReview.findings:null;
     bar.style.width='55%';
-    const provLabel=cfg.provider==='anthropic'?(cfg.model):(cfg.localModel+' (local)');
-    $('reviewStatus').innerHTML='<span class="spinner"></span> '+esc(provLabel)+' is reviewing the submittal…';
-    // higher cap for cloud models (long, image-aware reviews); local models stay modest to fit context
-    const result=await runModel(SPEC,CURSUB.section,CURSUB,prior,cfg.provider==='anthropic'?cfg.reviewMaxTokens:4000);
+    $('reviewStatus').innerHTML='<span class="spinner"></span> '+esc(cfg.model)+' is reviewing the submittal…';
+    const result=await runModel(SPEC,CURSUB.section,CURSUB,prior,cfg.reviewMaxTokens);
     bar.style.width='100%';
     const rec={
       baseNumber:CURSUB.parsed.baseNumber, code:CURSUB.parsed.code6,
       sectionCode:CURSUB.section.sectionCode, sectionTitle:CURSUB.section.title,
       revision:CURSUB.parsed.revision, item:CURSUB.parsed.item,
       submittalType:CURSUB.parsed.typeLabel, fileName:CURSUB.parsed.name,
-      specVersionId:SPEC.id, specName:SPEC.name, model:(cfg.provider==='anthropic'?cfg.model:cfg.localModel+' (local)'),
+      specVersionId:SPEC.id, specName:SPEC.name, model:modelLabel(), provider:cfg.provider,
       date:new Date().toISOString(),
       summary:result.summary||'', recommendedAction:result.recommendedAction||'',
       findings:Array.isArray(result.findings)?result.findings:[],
@@ -1759,6 +1846,32 @@ $('checklistSearch').oninput=refreshChecklists;
 $('exportAllBtn').onclick=exportAllCsv;
 
 /* settings */
+/* Repaint the key field + model list for whichever provider is selected. */
+function renderProviderUI(){
+  const def=providerDef(cfg.provider);
+  $('provider').value=cfg.provider;
+  $('apiKeyLabel').textContent='Your '+def.label+' API key';
+  $('apiKey').placeholder=def.keyPlaceholder;
+  $('apiKey').value=cfg.key;
+  $('apiKeyHelp').textContent='Stored only in this browser (this device). '+def.keyHelp;
+  $('model').innerHTML=def.models.map(m=>`<option value="${esc(m.id)}">${esc(m.label)}</option>`).join('');
+  $('model').value=cfg.model;
+  // a previously-saved model that's since been retired leaves the select blank — fall back to the
+  // provider's default AND write it back, so what runs matches what's shown without needing Save.
+  if(!$('model').value){ $('model').value=def.defaultModel; cfg.model=def.defaultModel; }
+  updateVisionWarn();
+}
+/* Warn while they're choosing, before Save — Step 1 leans heavily on vision. */
+function updateVisionWarn(){
+  const m=providerDef($('provider').value).models.find(x=>x.id===$('model').value);
+  $('visionWarn').classList.toggle('hidden',!m||m.vision);
+}
+$('provider').onchange=()=>{
+  cfg.provider=$('provider').value;   // takes effect immediately; key/model load from that provider's slots
+  renderProviderUI();
+  $('settingsStatus').textContent='Switched to '+providerDef(cfg.provider).label+(cfg.key?'.':' — add your API key below.');
+};
+$('model').onchange=updateVisionWarn;
 $('saveSettings').onclick=()=>{
   cfg.key=$('apiKey').value.trim();
   cfg.model=$('model').value;
@@ -1784,9 +1897,14 @@ $('testKey').onclick=async()=>{
   if(!cfg.key){$('settingsStatus').innerHTML='<span style="color:var(--bad)">Enter your API key first.</span>';return;}
   $('settingsStatus').innerHTML='<span class="spinner"></span> Testing…';
   try{
-    const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',
-      headers:{'content-type':'application/json','x-api-key':cfg.key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
-      body:JSON.stringify({model:$('model').value,max_tokens:8,messages:[{role:'user',content:'ping'}]})});
+    const msg=[{role:'user',content:'ping'}];
+    const r=(cfg.provider==='kimi')
+      ? await fetch('https://api.moonshot.ai/v1/chat/completions',{method:'POST',
+          headers:{'content-type':'application/json','authorization':'Bearer '+cfg.key},
+          body:JSON.stringify({model:$('model').value,max_completion_tokens:8,messages:msg})})
+      : await fetch('https://api.anthropic.com/v1/messages',{method:'POST',
+          headers:{'content-type':'application/json','x-api-key':cfg.key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+          body:JSON.stringify({model:$('model').value,max_tokens:8,messages:msg})});
     if(r.ok)$('settingsStatus').innerHTML='<span style="color:var(--ok)">Connection OK ✓</span>';
     else{const j=await r.json().catch(()=>({}));$('settingsStatus').innerHTML='<span style="color:var(--bad)">'+r.status+': '+esc((j.error&&j.error.message)||'failed')+'</span>';}
   }catch(e){$('settingsStatus').innerHTML='<span style="color:var(--bad)">'+esc(e.message)+'</span>';}
@@ -1850,8 +1968,7 @@ async function authGate(){
 
 /* ---------- init ---------- */
 (async function init(){
-  $('apiKey').value=cfg.key;
-  $('model').value=cfg.model;
+  renderProviderUI(); // provider select + its key and model list
   $('reviewMaxTokens').value=cfg.reviewMaxTokens;
   $('visionMode').value=cfg.visionMode;
   $('maxTokPage').value=cfg.maxTokensPage;
@@ -1868,7 +1985,7 @@ async function authGate(){
   if(!authed){ showSignIn(); return; }
   showApp();
   await refreshSpecUI(); updateSpecBadge(); renderSectionList(); refreshLog();
-  if(needsKey()) toast('Add your Anthropic API key in Settings to run reviews.','err');
+  if(needsKey()) toast('Add your '+providerDef(cfg.provider).label+' API key in Settings to run reviews.','err');
 })();
 </script>
 </body>
